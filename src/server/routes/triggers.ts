@@ -1,30 +1,31 @@
 import { Hono } from 'hono';
-import type { OnAppInstallRequest, TriggerResponse } from '@devvit/web/shared';
-import { context } from '@devvit/web/server';
-import { createPost } from '../core/post';
+import type { OnPostDeleteRequest, TriggerResponse } from '@devvit/web/shared';
+import { ensureDailyPost, forgetPost } from '../core/posts.ts';
 
 export const triggers = new Hono();
 
-triggers.post('/on-app-install', async (c) => {
+const postToday = async () => {
   try {
-    const post = await createPost();
-    const input = await c.req.json<OnAppInstallRequest>();
-
-    return c.json<TriggerResponse>(
-      {
-        status: 'success',
-        message: `Post created in subreddit ${context.subredditName} with id ${post.id} (trigger: ${input.type})`,
-      },
-      200
-    );
+    await ensureDailyPost();
   } catch (error) {
-    console.error(`Error creating post: ${error}`);
-    return c.json<TriggerResponse>(
-      {
-        status: 'error',
-        message: 'Failed to create post',
-      },
-      400
-    );
+    console.error('Error posting daily Keydle', error);
   }
+};
+
+/** Installing (or updating) the app posts today's puzzle straight away. */
+triggers.post('/on-app-install', async (c) => {
+  await postToday();
+  return c.json<TriggerResponse>({}, 200);
+});
+
+triggers.post('/on-app-upgrade', async (c) => {
+  await postToday();
+  return c.json<TriggerResponse>({}, 200);
+});
+
+/** A deleted daily post stops being linked as today's puzzle. */
+triggers.post('/on-post-delete', async (c) => {
+  const input = await c.req.json<OnPostDeleteRequest>();
+  if (input.postId) await forgetPost(input.postId);
+  return c.json<TriggerResponse>({}, 200);
 });

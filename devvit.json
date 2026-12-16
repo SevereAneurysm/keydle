@@ -1,15 +1,30 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
   "name": "keydle",
+  "permissions": {
+    "redis": true,
+    "reddit": {
+      "scope": "user",
+      "asUser": ["SUBMIT_COMMENT"]
+    }
+  },
   "post": {
     "dir": "dist/client",
     "entrypoints": {
       "default": {
-        "inline": true,
-        "entry": "splash.html"
+        "entry": "splash.html",
+        "height": "regular",
+        "styles": {
+          "backgroundColor": "#141C33FF",
+          "backgroundColorDark": "#141C33FF"
+        }
       },
       "game": {
-        "entry": "game.html"
+        "entry": "game.html",
+        "styles": {
+          "backgroundColor": "#141C33FF",
+          "backgroundColorDark": "#141C33FF"
+        }
       }
     }
   },
@@ -20,26 +35,26 @@
   "menu": {
     "items": [
       {
-        "label": "Create a new post",
-        "description": "keydle",
+        "label": "Post today's Keydle",
+        "description": "Posts today's puzzle now, or opens it if it's already up",
         "location": "subreddit",
         "forUserType": "moderator",
-        "endpoint": "/internal/menu/post-create"
-      },
-      {
-        "label": "Example form",
-        "description": "Show a simple form",
-        "location": "subreddit",
-        "forUserType": "moderator",
-        "endpoint": "/internal/menu/example-form"
+        "endpoint": "/internal/menu/post-daily"
       }
     ]
   },
-  "forms": {
-    "exampleForm": "/internal/form/example-submit"
-  },
   "triggers": {
-    "onAppInstall": "/internal/triggers/on-app-install"
+    "onAppInstall": "/internal/triggers/on-app-install",
+    "onAppUpgrade": "/internal/triggers/on-app-upgrade",
+    "onPostDelete": "/internal/triggers/on-post-delete"
+  },
+  "scheduler": {
+    "tasks": {
+      "daily-post": {
+        "endpoint": "/internal/scheduler/daily-post",
+        "cron": "0 * * * *"
+      }
+    }
   },
   "scripts": {
     "dev": "vite build --watch",
