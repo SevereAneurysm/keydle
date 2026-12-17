@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { postDeps } from '../core/devvit.ts';
 import { ensureDailyPost } from '../core/posts.ts';
 
 export const scheduler = new Hono();
@@ -9,7 +10,7 @@ export const scheduler = new Hono();
  */
 scheduler.post('/daily-post', async (c) => {
   try {
-    await ensureDailyPost();
+    await ensureDailyPost(postDeps());
   } catch (error) {
     console.error('Scheduled daily post failed', error);
   }

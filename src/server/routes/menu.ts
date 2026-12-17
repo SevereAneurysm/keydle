@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { UiResponse } from '@devvit/web/shared';
+import { postDeps } from '../core/devvit.ts';
 import { ensureDailyPost } from '../core/posts.ts';
 
 export const menu = new Hono();
@@ -7,7 +8,7 @@ export const menu = new Hono();
 /** Moderator menu: post today's Keydle now (or open it, if it already exists). */
 menu.post('/post-daily', async (c) => {
   try {
-    const post = await ensureDailyPost(undefined, true);
+    const post = await ensureDailyPost(postDeps(), undefined, true);
     if (!post) {
       return c.json<UiResponse>(
         { showToast: 'Today’s Keydle is being posted. Refresh in a moment.' },
