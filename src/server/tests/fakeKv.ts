@@ -141,6 +141,19 @@ export const createFakeKv = (): FakeKv => {
       const entry = live(key);
       return entry?.kind === 'zset' ? entry.value.size : 0;
     },
+    async zRange(key, start, stop, options) {
+      await tick();
+      const entry = live(key);
+      if (entry?.kind !== 'zset') return [];
+      const rows = [...entry.value.entries()]
+        .map(([member, score]) => ({ member, score }))
+        .sort((a, b) => a.score - b.score || a.member.localeCompare(b.member));
+      if (options?.reverse) rows.reverse();
+      if (options?.by === 'score')
+        return rows.filter((r) => r.score >= start && r.score <= stop);
+      const end = stop < 0 ? rows.length + stop : stop;
+      return rows.slice(start, end + 1);
+    },
     keys: () => [...data.keys()].filter((key) => live(key) !== undefined),
     expiresAt: (key) => (live(key) ? expiry.get(key) : undefined),
   };

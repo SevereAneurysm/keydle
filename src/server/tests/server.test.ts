@@ -34,6 +34,8 @@ import {
 } from '../core/posts.ts';
 import {
   forgetUser,
+  sweepUsers,
+  type AccountCheck,
   getSettings,
   getStats,
   keys,
@@ -631,4 +633,59 @@ void test('wipe: forgetting a user removes every trace of them', async () => {
   assert.equal((await getStats(kv, USER, TODAY)).played, 0);
   assert.equal((await getStats(kv, 't2_bob', TODAY)).played, 1);
   assert.ok((await kv.zScore(keys.dayScores(TODAY), 't2_bob')) !== undefined);
+});
+
+void test('wipe: the hourly account check wipes deleted accounts and keeps the rest', async () => {
+  const kv = createFakeKv();
+  const carol: DailyCtx = { ...ctx, userId: 't2_carol' };
+  const dave: DailyCtx = { ...ctx, userId: 't2_dave' };
+  for (const c of [ctx, carol, dave]) {
+    const m = await startPlaying(kv, DEFAULT_SETTINGS, c);
+    value(await submitDaily(kv, c, notesOf(m)));
+  }
+  // Everyone was just seen, so nobody is checked yet.
+  const asked: string[] = [];
+  const accounts: Record<string, AccountCheck> = {
+    [USER]: 'gone',
+    t2_carol: 'exists',
+    t2_dave: 'unknown',
+  };
+  const lookup = async (id: string): Promise<AccountCheck> => {
+    asked.push(id);
+    return accounts[id] ?? 'unknown';
+  };
+  assert.equal(await sweepUsers(kv, lookup, TODAY), 0);
+  assert.equal(asked.length, 0);
+  // Two days later, all three are due.
+  const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000;
+  for (const id of [USER, 't2_carol', 't2_dave'])
+    await kv.zAdd(keys.users(), { member: id, score: twoDaysAgo });
+  assert.equal(await sweepUsers(kv, lookup, TODAY), 1);
+  assert.deepEqual(asked.sort(), [USER, 't2_carol', 't2_dave']);
+  assert.equal((await getStats(kv, USER, TODAY)).played, 0);
+  assert.equal(await kv.zScore(keys.users(), USER), undefined);
+  // A failed lookup never wipes anyone.
+  assert.equal((await getStats(kv, 't2_dave', TODAY)).played, 1);
+  assert.equal((await getStats(kv, 't2_carol', TODAY)).played, 1);
+  // Carol was confirmed, so she isn't checked again for a day; Dave is retried.
+  asked.length = 0;
+  await sweepUsers(kv, lookup, TODAY);
+  assert.deepEqual(asked, ['t2_dave']);
+});
+
+void test('wipe: the account check works through a big list in batches', async () => {
+  const kv = createFakeKv();
+  const old = Date.now() - 2 * 24 * 60 * 60 * 1000;
+  for (let i = 0; i < 120; i++)
+    await kv.zAdd(keys.users(), { member: `t2_u${i}`, score: old + i });
+  let calls = 0;
+  const lookup = async (): Promise<AccountCheck> => {
+    calls++;
+    return 'exists';
+  };
+  await sweepUsers(kv, lookup, TODAY, 50);
+  assert.equal(calls, 50);
+  await sweepUsers(kv, lookup, TODAY, 50);
+  await sweepUsers(kv, lookup, TODAY, 50);
+  assert.equal(calls, 120);
 });

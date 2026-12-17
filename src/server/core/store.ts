@@ -36,6 +36,8 @@ export const keys = {
   zenBoard: () => 'lb:zen',
   zenRun: (userId: string) => `zen:${userId}`,
   name: (userId: string) => `name:${userId}`,
+  /** Every user Keydle holds data for; score = when we last knew the account existed (ms). */
+  users: () => 'users',
 };
 
 const expiresIn = (seconds: number): Date =>
@@ -50,6 +52,11 @@ export const getSalt = async (kv: Kv): Promise<string> => {
 };
 
 // ---------- Users ----------
+
+/** Notes that Keydle holds data for this user, so the account check can find them later. */
+const noteUser = async (kv: Kv, userId: string): Promise<void> => {
+  await kv.zAdd(keys.users(), { member: userId, score: Date.now() });
+};
 
 const toInt = (value: string | undefined): number => {
   const n = Number.parseInt(value ?? '', 10);
@@ -98,6 +105,7 @@ export const saveSettings = async (
   settings: Settings
 ): Promise<void> => {
   await kv.hSet(keys.user(userId), { settings: JSON.stringify(settings) });
+  await noteUser(kv, userId);
 };
 
 /** Records a finished daily: lifetime points, streak, and leaderboards. */
@@ -107,6 +115,7 @@ export const recordDaily = async (
   result: DailyResult
 ): Promise<void> => {
   const userKey = keys.user(userId);
+  await noteUser(kv, userId);
   const data = await kv.hGetAll(userKey);
   const next = nextStreak(
     {
@@ -138,6 +147,7 @@ export const recordZen = async (
   const best = toInt(await kv.hGet(keys.user(userId), 'zenBest'));
   if (score <= best) return { best, newBest: false };
   await kv.hSet(keys.user(userId), { zenBest: String(score) });
+  await noteUser(kv, userId);
   await kv.zAdd(keys.zenBoard(), { member: userId, score });
   return { best: score, newBest: true };
 };
@@ -200,11 +210,42 @@ export const forgetUser = async (
   await kv.del(keys.user(userId), keys.zenRun(userId), keys.name(userId));
   await kv.zRem(keys.lifetime(), [userId]);
   await kv.zRem(keys.zenBoard(), [userId]);
+  await kv.zRem(keys.users(), [userId]);
   // Per-puzzle data expires after 30 days anyway; remove it now.
   for (let puzzle = today - 30; puzzle <= today; puzzle++) {
     await kv.del(keys.attempt(puzzle, userId), keys.result(puzzle, userId));
     await kv.zRem(keys.dayScores(puzzle), [userId]);
   }
+};
+
+/** What Reddit says about an account: it exists, it's gone, or the lookup failed. */
+export type AccountCheck = 'exists' | 'gone' | 'unknown';
+
+/**
+ * Checks the accounts we haven't checked for longest (at most `batch`, and only ones
+ * not seen for a day) and wipes any that Reddit no longer knows.
+ * Runs from the hourly scheduler. Returns how many users were wiped.
+ */
+export const sweepUsers = async (
+  kv: Kv,
+  lookup: (userId: string) => Promise<AccountCheck>,
+  today: number,
+  batch = 50
+): Promise<number> => {
+  const oldest = await kv.zRange(keys.users(), 0, batch - 1, { by: 'rank' });
+  const dayAgo = Date.now() - DAY_SECONDS * 1000;
+  let wiped = 0;
+  for (const { member: userId, score } of oldest) {
+    if (score > dayAgo) break;
+    const check = await lookup(userId);
+    if (check === 'gone') {
+      await forgetUser(kv, userId, today);
+      wiped++;
+    } else if (check === 'exists') {
+      await noteUser(kv, userId);
+    }
+  }
+  return wiped;
 };
 
 export const cacheName = async (

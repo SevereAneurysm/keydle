@@ -26,4 +26,10 @@ export type Kv = {
   zRem(key: string, members: string[]): Promise<number>;
   zScore(key: string, member: string): Promise<number | undefined>;
   zCard(key: string): Promise<number>;
+  zRange(
+    key: string,
+    start: number,
+    stop: number,
+    options?: { by: 'rank' | 'score'; reverse?: boolean }
+  ): Promise<{ member: string; score: number }[]>;
 };
