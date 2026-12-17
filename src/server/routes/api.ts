@@ -32,7 +32,7 @@ import {
   type Settings,
 } from '../../shared/game.ts';
 import { puzzleNumber } from '../../shared/daily.ts';
-import { dailyMelody, zenMelody } from '../../shared/melody.ts';
+import { DAILY_LENGTH, dailyMelody, zenMelody } from '../../shared/melody.ts';
 import { isOnKeyboard } from '../../shared/music.ts';
 import { puzzleForPost, todayUrl } from '../core/posts.ts';
 import {
@@ -278,6 +278,7 @@ api.post('/daily/press', async (c) => {
   const played = attempt.played ?? [];
   if (
     body.index === played.length &&
+    played.length < DAILY_LENGTH &&
     typeof body.midi === 'number' &&
     isOnKeyboard(body.midi)
   ) {
@@ -319,7 +320,20 @@ api.post('/daily/submit', async (c) => {
   const lockKey = `${keys.result(puzzle, userId)}:lock`;
   const claim = await redis.incrBy(lockKey, 1);
   await redis.expire(lockKey, 60);
-  if (claim !== 1) return badRequest(c, 'Your answer is already being marked.');
+  if (claim !== 1) {
+    // A second submit (double tap, second tab): hand back the first one's result if it's in.
+    const again = await dailyState(puzzle, today, userId);
+    if (again.status === 'done') {
+      return c.json<SubmitResponse>({
+        daily: again,
+        stats: await getStats(userId, today),
+      });
+    }
+    return c.json<ErrorResponse>(
+      { status: 'error', message: 'Your answer is already being marked.' },
+      409
+    );
+  }
 
   const grade = gradeAttempt(
     melody.notes.map((n) => n.midi),
@@ -361,16 +375,39 @@ api.post('/daily/comment', async (c) => {
     return badRequest(c, 'You have already shared this result.');
 
   const body = await readBody(c);
-  const text =
-    typeof body.text === 'string' ? body.text.slice(0, COMMENT_MAX_LENGTH) : '';
-  const comment = await reddit.submitComment({
-    id: postId,
-    text: buildComment(text, {
-      ...result,
-      settings: cleanSettings(result.settings),
-    }),
-    runAs: 'USER',
-  });
+  if (body.text !== undefined && typeof body.text !== 'string')
+    return badRequest(c, 'Your comment must be text.');
+  const text = typeof body.text === 'string' ? body.text : '';
+  if (text.length > COMMENT_MAX_LENGTH)
+    return badRequest(
+      c,
+      `Keep your comment to ${COMMENT_MAX_LENGTH} characters or fewer.`
+    );
+
+  // One comment per result, even with a double tap or two tabs open.
+  const lockKey = `${key}:comment-lock`;
+  const claim = await redis.incrBy(lockKey, 1);
+  await redis.expire(lockKey, 60);
+  if (claim !== 1)
+    return c.json<ErrorResponse>(
+      { status: 'error', message: 'Your comment is already being posted.' },
+      409
+    );
+
+  let comment;
+  try {
+    comment = await reddit.submitComment({
+      id: postId,
+      text: buildComment(text, {
+        ...result,
+        settings: cleanSettings(result.settings),
+      }),
+      runAs: 'USER',
+    });
+  } catch (error) {
+    await redis.del(lockKey);
+    throw error;
+  }
   await writeJson(key, { ...result, commented: true }, PUZZLE_DATA_TTL);
   return c.json<CommentResponse>({
     url: comment.permalink
@@ -397,13 +434,18 @@ const usernames = async (
         return;
       }
       if (!isT2(id)) return;
-      const user = await reddit.getUserById(id);
-      if (!user) {
-        await forgetUser(id, today);
-        return;
+      try {
+        const user = await reddit.getUserById(id);
+        if (!user) {
+          await forgetUser(id, today);
+          return;
+        }
+        names.set(id, user.username);
+        await cacheName(id, user.username);
+      } catch (error) {
+        // A failed lookup is not proof the account is gone: skip this row, keep the data.
+        console.error('Username lookup failed', error);
       }
-      names.set(id, user.username);
-      await cacheName(id, user.username);
     })
   );
   return names;
@@ -488,6 +530,16 @@ api.post('/zen/phrase', async (c) => {
   const played = readPlayed(body.played, melody.notes.length);
   if (!played)
     return badRequest(c, `Play exactly ${melody.notes.length} notes.`);
+
+  // Each phrase is marked once, even if it's sent twice.
+  const lockKey = `${keys.zenRun(userId)}:${run.seed}:${run.index}`;
+  const claim = await redis.incrBy(lockKey, 1);
+  await redis.expire(lockKey, 60);
+  if (claim !== 1)
+    return c.json<ErrorResponse>(
+      { status: 'error', message: 'That phrase was already marked.' },
+      409
+    );
 
   const grade = gradeAttempt(
     melody.notes.map((n) => n.midi),
