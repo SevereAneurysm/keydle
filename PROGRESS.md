@@ -7,7 +7,7 @@ Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-p
 - [x] 1. Baseline: install, run all five checks, fix failures
 - [x] 2. Read the whole codebase, compare with the spec, fix real mismatches and bugs
 - [x] 3. Unit tests for shared logic (scoring table, marks/E, multiplier cap, melody rules, puzzle number, streaks, Zen)
-- [ ] 4. Server robustness (one attempt, press ordering, settings lock, idempotent hooks, server-side scoring, comment length, 30-day TTLs)
+- [x] 4. Server robustness (one attempt, press ordering, settings lock, idempotent hooks, server-side scoring, comment length, 30-day TTLs)
 - [ ] 5. Compliance (user-data wipe, runAs USER, README, no trademarks/Snoo)
 - [ ] 6. Small, safe polish (320px, visible focus, reduced motion)
 - [ ] 7. Update AGENTS.md commands and stack
@@ -42,5 +42,18 @@ Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-p
   note is lit anyway, so this looks intentional.
 - Flagged, not changed: "chord tones on strong beats" and "stepwise" are strong weightings in the generator,
   not hard rules. Tests check every note is in the key and leaps stay within an octave.
-- Stopped after step 3. Next: step 4 (server robustness tests). Plan: make the daily/zen handlers take a
-  Redis-like dependency so they can be tested against an in-memory fake.
+- Step 4: moved daily/comment/Zen logic from `routes/api.ts` into `core/play.ts`, and made `store.ts` and
+  `posts.ts` take a `Kv` (the Redis slice we use; Devvit's `redis` fits it unchanged). `core/devvit.ts` wires
+  the real clients. `tests/fakeKv.ts` is an in-memory Redis with TTLs; `tests/server.test.ts` (31 tests)
+  covers double submit, refresh mid-game, two tabs (start, listen, press, submit, comment, Zen phrase),
+  press order and cut-off, settings lock, server-side marking, bad input, comment length/once/retry,
+  idempotent posting (scheduler + install + upgrade + menu at once = one post), TTLs, and the user wipe.
+- Decisions in step 4:
+  - Start, listen and press now take short (60 s) per-step locks so two tabs can't double-count.
+  - `day:N:post` and `post:<id>:url` now expire after 30 days. `post:<id>` (post -> puzzle number) is kept
+    with no expiry so an old post keeps showing its own puzzle if `postData` is ever missing. It holds no
+    user data.
+  - The in-progress attempt key keeps its 2-day TTL (shorter than 30 days; it's deleted on submit anyway).
+  - Marking a result as commented now keeps its original expiry instead of restarting the 30 days.
+  - Short lock keys that contain a user ID are not deleted by the wipe; they expire within 60 s.
+- Next: step 5 (compliance).
