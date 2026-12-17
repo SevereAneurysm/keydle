@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { navigateTo } from '@devvit/web/client';
 import type {
   DailyState,
@@ -68,6 +74,8 @@ export const Daily = (props: DailyProps) => {
   const [replay, setReplay] = useState<'answer' | 'mine' | null>(null);
   const [composing, setComposing] = useState(false);
   const onComposerOpen = useCallback((open: boolean) => setComposing(open), []);
+  // Key presses are sent one after another, so the server always gets them in order.
+  const pressQueue = useRef<Promise<unknown>>(Promise.resolve());
 
   const melody = melodyOf(daily);
   const speller = spellerFor(melody);
@@ -132,6 +140,7 @@ export const Daily = (props: DailyProps) => {
 
   const submit = (notes: number[]) =>
     run(async () => {
+      await pressQueue.current;
       const res = await request<SubmitResponse>('/api/daily/submit', {
         played: notes,
       });
@@ -149,8 +158,10 @@ export const Daily = (props: DailyProps) => {
       void submit(next);
     } else {
       // Each press is saved as you go, so reopening the post can't undo a wrong key.
-      request('/api/daily/press', { index: next.length - 1, midi }).catch(
-        () => undefined
+      pressQueue.current = pressQueue.current.then(() =>
+        request('/api/daily/press', { index: next.length - 1, midi }).catch(
+          () => undefined
+        )
       );
     }
   };
