@@ -34,6 +34,13 @@ export const ensureDailyPost = async (
   if (claim !== 1) return undefined;
 
   try {
+    // Another caller may have made the post between our first check and our claim.
+    const recheck = await redis.get(keys.dayPost(puzzle));
+    if (recheck && recheck !== DELETED) {
+      return { postId: recheck, url: await urlFor(recheck), created: false };
+    }
+    if (recheck === DELETED && !force) return undefined;
+
     const post = await reddit.submitCustomPost({
       subredditName: context.subredditName,
       title: `Keydle #${puzzle}: ${puzzleDateLabel(puzzle)}`,
