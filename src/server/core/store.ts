@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { redis } from '@devvit/web/server';
 import type { DailyResult, UserStats } from '../../shared/api.ts';
+import { currentStreak, nextStreak } from '../../shared/streak.ts';
 import {
   cleanSettings,
   DEFAULT_SETTINGS,
@@ -59,9 +60,14 @@ export const getStats = async (
   today: number
 ): Promise<UserStats> => {
   const data = await redis.hGetAll(keys.user(userId));
-  const lastDay = toInt(data.lastDay);
-  // A streak survives until the end of the day after your last game.
-  const streak = lastDay >= today - 1 ? toInt(data.streak) : 0;
+  const streak = currentStreak(
+    {
+      lastDay: toInt(data.lastDay),
+      streak: toInt(data.streak),
+      bestStreak: toInt(data.bestStreak),
+    },
+    today
+  );
   return {
     points: toInt(data.points),
     played: toInt(data.played),
@@ -95,13 +101,18 @@ export const recordDaily = async (
 ): Promise<void> => {
   const userKey = keys.user(userId);
   const data = await redis.hGetAll(userKey);
-  const lastDay = toInt(data.lastDay);
-  const streak = lastDay === result.puzzle - 1 ? toInt(data.streak) + 1 : 1;
-  const bestStreak = Math.max(streak, toInt(data.bestStreak));
+  const next = nextStreak(
+    {
+      lastDay: toInt(data.lastDay),
+      streak: toInt(data.streak),
+      bestStreak: toInt(data.bestStreak),
+    },
+    result.puzzle
+  );
   await redis.hSet(userKey, {
-    lastDay: String(result.puzzle),
-    streak: String(streak),
-    bestStreak: String(bestStreak),
+    lastDay: String(next.lastDay),
+    streak: String(next.streak),
+    bestStreak: String(next.bestStreak),
   });
   const points = await redis.hIncrBy(userKey, 'points', result.points);
   await redis.hIncrBy(userKey, 'played', 1);
