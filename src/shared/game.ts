@@ -33,10 +33,16 @@ export const LISTENS_PER_DAILY = 3;
 
 /** 1.0x with every aid on, up to 2.0x with every aid off. The guide note never counts. */
 export const multiplier = (s: Settings): number =>
-  Math.round(
-    (1 + (s.highlights ? 0 : 0.5) + (s.sheet ? 0 : 0.3) + (s.names ? 0 : 0.2)) *
-      10
-  ) / 10;
+  Math.min(
+    MAX_MULTIPLIER,
+    Math.round(
+      (1 +
+        (s.highlights ? 0 : 0.5) +
+        (s.sheet ? 0 : 0.3) +
+        (s.names ? 0 : 0.2)) *
+        10
+    ) / 10
+  );
 
 /** No highlights, no sheet music, no note names: listening only. */
 export const isEarOnly = (s: Settings): boolean =>
