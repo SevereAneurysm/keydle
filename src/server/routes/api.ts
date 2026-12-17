@@ -19,6 +19,7 @@ import type {
   ZenStartResponse,
 } from '../../shared/api.ts';
 import {
+  advanceZen,
   buildComment,
   cleanSettings,
   COMMENT_MAX_LENGTH,
@@ -28,7 +29,6 @@ import {
   multiplier,
   pointsFor,
   ZEN_LIVES,
-  ZEN_PASS_ACCURACY,
   type Settings,
 } from '../../shared/game.ts';
 import { puzzleNumber } from '../../shared/daily.ts';
@@ -549,14 +549,14 @@ api.post('/zen/phrase', async (c) => {
     grade.fraction,
     multiplier(cleanSettings(run.settings))
   );
-  const lostLife = grade.accuracy < ZEN_PASS_ACCURACY;
+  const step = advanceZen(run, grade.accuracy, points);
+  const { lostLife, gameOver } = step;
   const next: ZenRun = {
     ...run,
-    index: run.index + 1,
-    score: run.score + points,
-    lives: run.lives - (lostLife ? 1 : 0),
+    index: step.index,
+    score: step.score,
+    lives: step.lives,
   };
-  const gameOver = next.lives <= 0;
   const { best, newBest } = await recordZen(userId, next.score);
   if (gameOver) await redis.del(keys.zenRun(userId));
   else await writeJson(keys.zenRun(userId), next, 24 * 60 * 60);

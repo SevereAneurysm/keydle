@@ -155,6 +155,25 @@ export const ZEN_LIVES = 3;
 /** A Zen phrase below this accuracy costs a life. */
 export const ZEN_PASS_ACCURACY = 0.6;
 
+export type ZenProgress = { index: number; score: number; lives: number };
+
+/** One marked Zen phrase: points are added, and a life is lost under 60% accuracy. */
+export const advanceZen = (
+  run: ZenProgress,
+  accuracy: number,
+  points: number
+): ZenProgress & { lostLife: boolean; gameOver: boolean } => {
+  const lostLife = accuracy < ZEN_PASS_ACCURACY;
+  const lives = Math.max(0, run.lives - (lostLife ? 1 : 0));
+  return {
+    index: run.index + 1,
+    score: run.score + points,
+    lives,
+    lostLife,
+    gameOver: lives <= 0,
+  };
+};
+
 // ---------- Display ----------
 
 export const MARK_EMOJI: Record<Mark, string> = {
