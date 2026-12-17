@@ -1,0 +1,634 @@
+// Server robustness: one attempt per player, presses in order, locked settings,
+// server-side scoring, comment rules, idempotent posting, TTLs and the user wipe.
+// Runs the real server logic against an in-memory Redis (fakeKv.ts).
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { DailyState } from '../../shared/api.ts';
+import {
+  COMMENT_MAX_LENGTH,
+  DEFAULT_SETTINGS,
+  type Settings,
+} from '../../shared/game.ts';
+import { zenMelody, type Melody } from '../../shared/melody.ts';
+import { puzzleNumber } from '../../shared/daily.ts';
+import {
+  commentOnResult,
+  dailyState,
+  listenDaily,
+  pressDaily,
+  readyDaily,
+  startDaily,
+  startZen,
+  submitDaily,
+  zenPhrase,
+  type DailyCtx,
+  type Outcome,
+} from '../core/play.ts';
+import {
+  ensureDailyPost,
+  forgetPost,
+  puzzleForPost,
+  todayUrl,
+  type PostDeps,
+} from '../core/posts.ts';
+import {
+  forgetUser,
+  getSettings,
+  getStats,
+  keys,
+  PUZZLE_DATA_TTL,
+  saveSettings,
+} from '../core/store.ts';
+import { createFakeKv, type FakeKv } from './fakeKv.ts';
+
+const TODAY = puzzleNumber();
+const USER = 't2_alice';
+const ctx: DailyCtx = { userId: USER, puzzle: TODAY, today: TODAY };
+
+const allOff: Settings = {
+  highlights: false,
+  sheet: false,
+  names: false,
+  guide: true,
+  labels: 'auto',
+};
+
+const allOn: Settings = {
+  highlights: true,
+  sheet: true,
+  names: true,
+  guide: true,
+  labels: 'auto',
+};
+
+const value = <T>(outcome: Outcome<T>): T => {
+  if (!outcome.ok) assert.fail(`${outcome.status}: ${outcome.message}`);
+  return outcome.value;
+};
+
+const melodyOf = (daily: DailyState): Melody => {
+  if (!('melody' in daily)) assert.fail(`no melody in ${daily.status}`);
+  return daily.melody;
+};
+
+const notesOf = (melody: Melody): number[] => melody.notes.map((n) => n.midi);
+
+/** A wrong key far from the target (always red), still on the keyboard. */
+const wrong = (midi: number): number => (midi <= 68 ? midi + 5 : midi - 5);
+
+/** Starts today's daily and gets to the playing stage. Returns the melody. */
+const startPlaying = async (
+  kv: FakeKv,
+  settings: Settings = DEFAULT_SETTINGS,
+  c: DailyCtx = ctx
+): Promise<Melody> => {
+  const started = value(await startDaily(kv, c, settings));
+  assert.equal(started.status, 'listening');
+  value(await listenDaily(kv, c));
+  const playing = value(await readyDaily(kv, c));
+  assert.equal(playing.status, 'playing');
+  return melodyOf(playing);
+};
+
+// ---------- One attempt per user per puzzle ----------
+
+void test('one attempt: starting twice changes nothing', async () => {
+  const kv = createFakeKv();
+  value(await startDaily(kv, ctx, DEFAULT_SETTINGS));
+  value(await listenDaily(kv, ctx));
+  const again = value(await startDaily(kv, ctx, allOff));
+  assert.equal(again.status, 'listening');
+  if (again.status !== 'listening') return;
+  assert.equal(again.listens, 1);
+  assert.deepEqual(again.settings, DEFAULT_SETTINGS);
+});
+
+void test('one attempt: two tabs starting at once make one attempt with one set of settings', async () => {
+  const kv = createFakeKv();
+  const [a, b] = await Promise.all([
+    startDaily(kv, ctx, DEFAULT_SETTINGS),
+    startDaily(kv, ctx, allOff),
+  ]);
+  const states = [a, b].filter((o) => o.ok);
+  assert.ok(states.length >= 1);
+  const state = await dailyState(kv, TODAY, TODAY, USER);
+  assert.equal(state.status, 'listening');
+  if (state.status !== 'listening') return;
+  assert.deepEqual(state.settings, DEFAULT_SETTINGS);
+});
+
+void test('one attempt: double submit records one result and one game', async () => {
+  const kv = createFakeKv();
+  const melody = await startPlaying(kv);
+  const played = notesOf(melody);
+  const [first, second] = await Promise.all([
+    submitDaily(kv, ctx, played),
+    submitDaily(kv, ctx, played.map(wrong)),
+  ]);
+  const done = [first, second].filter((o) => o.ok);
+  assert.ok(done.length >= 1);
+  for (const o of [first, second]) {
+    if (!o.ok) assert.equal(o.status, 409);
+  }
+  const stats = await getStats(kv, USER, TODAY);
+  assert.equal(stats.played, 1);
+  const state = await dailyState(kv, TODAY, TODAY, USER);
+  assert.equal(state.status, 'done');
+  if (state.status !== 'done') return;
+  assert.equal(stats.points, state.result.points);
+  assert.equal(await kv.zCard(keys.dayScores(TODAY)), 1);
+});
+
+void test('one attempt: submitting again after it is done returns the same result', async () => {
+  const kv = createFakeKv();
+  const melody = await startPlaying(kv);
+  const first = value(await submitDaily(kv, ctx, notesOf(melody)));
+  const second = value(await submitDaily(kv, ctx, notesOf(melody).map(wrong)));
+  assert.deepEqual(second.daily, first.daily);
+  assert.equal(second.stats.played, 1);
+  const restart = value(await startDaily(kv, ctx, allOff));
+  assert.equal(restart.status, 'done');
+});
+
+void test('one attempt: refresh mid-game resumes with saved presses, which win over the browser', async () => {
+  const kv = createFakeKv();
+  const melody = await startPlaying(kv);
+  const target = notesOf(melody);
+  // Three presses saved, the first one wrong.
+  const firstNote = target[0];
+  assert.ok(firstNote !== undefined);
+  const pressed = [wrong(firstNote), ...target.slice(1, 3)];
+  for (const [i, midi] of pressed.entries()) {
+    assert.equal(value(await pressDaily(kv, ctx, i, midi)).saved, i + 1);
+  }
+  // "Refresh": the state comes back from the server.
+  const resumed = await dailyState(kv, TODAY, TODAY, USER);
+  assert.equal(resumed.status, 'playing');
+  if (resumed.status !== 'playing') return;
+  assert.deepEqual(resumed.played, pressed);
+  // The browser tries to sneak in the right first note: the saved wrong one stays.
+  const done = value(await submitDaily(kv, ctx, target));
+  if (done.daily.status !== 'done') assert.fail('not done');
+  assert.equal(done.daily.result.played[0], pressed[0]);
+  assert.equal(done.daily.result.marks[0], 'red');
+});
+
+void test('one attempt: a finished puzzle can no longer be started, and yesterday can only be finished', async () => {
+  const kv = createFakeKv();
+  const yesterday: DailyCtx = { ...ctx, puzzle: TODAY - 1 };
+  const start = await startDaily(kv, yesterday, DEFAULT_SETTINGS);
+  assert.equal(start.ok, false);
+  // An attempt started yesterday can be finished after midnight.
+  const before: DailyCtx = { ...ctx, puzzle: TODAY - 1, today: TODAY - 1 };
+  const melody = await startPlaying(kv, DEFAULT_SETTINGS, before);
+  const done = value(await submitDaily(kv, yesterday, notesOf(melody)));
+  assert.equal(done.daily.status, 'done');
+  // Two days later it is closed.
+  const old: DailyCtx = { ...ctx, puzzle: TODAY - 2 };
+  assert.equal((await submitDaily(kv, old, notesOf(melody))).ok, false);
+});
+
+// ---------- Presses ----------
+
+void test('presses: saved in order; out-of-order, repeated and junk presses are ignored', async () => {
+  const kv = createFakeKv();
+  await startPlaying(kv);
+  assert.equal(value(await pressDaily(kv, ctx, 1, 64)).saved, 0); // skips 0
+  assert.equal(value(await pressDaily(kv, ctx, 0, 60)).saved, 1);
+  assert.equal(value(await pressDaily(kv, ctx, 0, 62)).saved, 1); // repeat
+  assert.equal(value(await pressDaily(kv, ctx, 1, 59)).saved, 1); // off keyboard
+  assert.equal(value(await pressDaily(kv, ctx, 1, 61.5)).saved, 1);
+  assert.equal(value(await pressDaily(kv, ctx, '1', 62)).saved, 1);
+  assert.equal(value(await pressDaily(kv, ctx, 1, 62)).saved, 2);
+  const state = await dailyState(kv, TODAY, TODAY, USER);
+  if (state.status !== 'playing') assert.fail(state.status);
+  assert.deepEqual(state.played, [60, 62]);
+});
+
+void test('presses: two tabs pressing the same position keep only one', async () => {
+  const kv = createFakeKv();
+  await startPlaying(kv);
+  const results = await Promise.all([
+    pressDaily(kv, ctx, 0, 60),
+    pressDaily(kv, ctx, 0, 72),
+  ]);
+  const state = await dailyState(kv, TODAY, TODAY, USER);
+  if (state.status !== 'playing') assert.fail(state.status);
+  assert.equal(state.played.length, 1);
+  assert.ok(results.every((r) => r.ok));
+});
+
+void test('presses: never more than the melody length', async () => {
+  const kv = createFakeKv();
+  const melody = await startPlaying(kv);
+  for (let i = 0; i < 12; i++) await pressDaily(kv, ctx, i, 60);
+  const state = await dailyState(kv, TODAY, TODAY, USER);
+  if (state.status !== 'playing') assert.fail(state.status);
+  assert.equal(state.played.length, melody.notes.length);
+});
+
+void test('presses: rejected before playing and after the attempt ends', async () => {
+  const kv = createFakeKv();
+  assert.equal((await pressDaily(kv, ctx, 0, 60)).ok, false);
+  value(await startDaily(kv, ctx, DEFAULT_SETTINGS));
+  assert.equal((await pressDaily(kv, ctx, 0, 60)).ok, false); // still listening
+  value(await readyDaily(kv, ctx));
+  const melody = melodyOf(await dailyState(kv, TODAY, TODAY, USER));
+  value(await submitDaily(kv, ctx, notesOf(melody)));
+  const late = await pressDaily(kv, ctx, 0, 60);
+  assert.equal(late.ok, false);
+  const state = await dailyState(kv, TODAY, TODAY, USER);
+  if (state.status !== 'done') assert.fail(state.status);
+  assert.deepEqual(state.result.played, notesOf(melody));
+});
+
+// ---------- Listens ----------
+
+void test('listens: at most three, and none after playing starts', async () => {
+  const kv = createFakeKv();
+  value(await startDaily(kv, ctx, DEFAULT_SETTINGS));
+  assert.equal(value(await listenDaily(kv, ctx)).listens, 1);
+  assert.equal(value(await listenDaily(kv, ctx)).listens, 2);
+  assert.equal(value(await listenDaily(kv, ctx)).listens, 3);
+  assert.equal((await listenDaily(kv, ctx)).ok, false);
+  value(await readyDaily(kv, ctx));
+  assert.equal((await listenDaily(kv, ctx)).ok, false);
+});
+
+void test('listens: two tabs listening at once use up one listen', async () => {
+  const kv = createFakeKv();
+  value(await startDaily(kv, ctx, DEFAULT_SETTINGS));
+  await Promise.all([listenDaily(kv, ctx), listenDaily(kv, ctx)]);
+  const state = await dailyState(kv, TODAY, TODAY, USER);
+  if (state.status !== 'listening') assert.fail(state.status);
+  assert.equal(state.listens, 1);
+});
+
+// ---------- Settings lock ----------
+
+void test('settings lock: changing settings mid-attempt does not change the multiplier', async () => {
+  const kv = createFakeKv();
+  const melody = await startPlaying(kv, allOn);
+  // The player flips every aid off after starting (as /api/settings would save).
+  await saveSettings(kv, USER, allOff);
+  value(await startDaily(kv, ctx, allOff));
+  const done = value(await submitDaily(kv, ctx, notesOf(melody)));
+  if (done.daily.status !== 'done') assert.fail(done.daily.status);
+  assert.equal(done.daily.result.multiplier, 1);
+  assert.equal(done.daily.result.points, 1000);
+  assert.deepEqual(done.daily.result.settings, allOn);
+  // Their saved preference still updates for next time.
+  assert.deepEqual(await getSettings(kv, USER), allOff);
+});
+
+void test('settings lock: starting saves the chosen settings as the preference', async () => {
+  const kv = createFakeKv();
+  value(await startDaily(kv, ctx, allOff));
+  assert.deepEqual(await getSettings(kv, USER), allOff);
+});
+
+void test('settings lock: Zen runs keep the settings they started with', async () => {
+  const kv = createFakeKv();
+  await startZen(kv, USER, TODAY, 'zen-seed', allOn);
+  await saveSettings(kv, USER, allOff);
+  const phrase = value(
+    await zenPhrase(kv, USER, 0, notesOf(zenMelody('zen-seed', 0)))
+  );
+  assert.equal(phrase.points, 1000);
+});
+
+// ---------- Server-side marking ----------
+
+void test('scoring: marks and points come from the server, whatever the browser sends', async () => {
+  const kv = createFakeKv();
+  const melody = await startPlaying(kv, allOff);
+  const target = notesOf(melody);
+  const sent = target.map((m, i) => (i < 2 ? wrong(m) : m));
+  const done = value(await submitDaily(kv, ctx, sent));
+  if (done.daily.status !== 'done') assert.fail(done.daily.status);
+  const r = done.daily.result;
+  assert.deepEqual(r.marks.slice(0, 2), ['red', 'red']);
+  assert.ok(r.marks.slice(2).every((m) => m === 'green'));
+  // 2 mistakes at 2.0x: 2 x 826.
+  assert.equal(r.points, 1653);
+  assert.equal(r.multiplier, 2);
+});
+
+void test('scoring: bad note lists are refused', async () => {
+  const kv = createFakeKv();
+  const melody = await startPlaying(kv);
+  const target = notesOf(melody);
+  for (const bad of [
+    target.slice(1),
+    [...target, 60],
+    target.map((m, i) => (i === 0 ? 100 : m)),
+    target.map((m, i) => (i === 0 ? String(m) : m)),
+    'all green',
+    null,
+  ]) {
+    const outcome = await submitDaily(kv, ctx, bad);
+    assert.equal(outcome.ok, false, JSON.stringify(bad));
+  }
+  assert.equal((await getStats(kv, USER, TODAY)).played, 0);
+});
+
+void test('scoring: Zen phrases are marked on the server and must come in order', async () => {
+  const kv = createFakeKv();
+  await startZen(kv, USER, TODAY, 'z', allOn);
+  assert.equal(
+    (await zenPhrase(kv, USER, 1, notesOf(zenMelody('z', 1)))).ok,
+    false
+  );
+  const target = notesOf(zenMelody('z', 0));
+  const [a, b] = await Promise.all([
+    zenPhrase(kv, USER, 0, target),
+    zenPhrase(kv, USER, 0, target),
+  ]);
+  const okCount = [a, b].filter((o) => o.ok).length;
+  assert.equal(okCount, 1);
+  const best = (await getStats(kv, USER, TODAY)).zenBest;
+  assert.equal(best, 1000);
+});
+
+void test('zen: losing all lives ends the run and only the best run is kept', async () => {
+  const kv = createFakeKv();
+  const playRun = async (seed: string, rightPhrases: number) => {
+    await startZen(kv, USER, TODAY, seed, allOn);
+    for (let i = 0; ; i++) {
+      const target = notesOf(zenMelody(seed, i));
+      const played = i < rightPhrases ? target : target.map(wrong);
+      const step = value(await zenPhrase(kv, USER, i, played));
+      if (step.gameOver) return step;
+    }
+  };
+  const good = await playRun('good', 4);
+  assert.equal(good.lives, 0);
+  assert.equal(good.score, 4000);
+  assert.equal((await getStats(kv, USER, TODAY)).zenBest, 4000);
+  const worse = await playRun('worse', 1);
+  assert.equal(worse.score, 1000);
+  assert.equal(worse.newBest, false);
+  assert.equal((await getStats(kv, USER, TODAY)).zenBest, 4000);
+  assert.equal(await kv.zScore(keys.zenBoard(), USER), 4000);
+  assert.equal(await kv.get(keys.zenRun(USER)), undefined);
+});
+
+// ---------- Comments ----------
+
+const finish = async (kv: FakeKv) => {
+  const melody = await startPlaying(kv, allOn);
+  value(await submitDaily(kv, ctx, notesOf(melody)));
+};
+
+void test('comment: needs a finished result, posts once, with the stats line', async () => {
+  const kv = createFakeKv();
+  const posted: string[] = [];
+  const post = async (text: string) => {
+    posted.push(text);
+    return { permalink: '/r/keydle_dev/comments/abc/x/def/' };
+  };
+  assert.equal((await commentOnResult(kv, USER, TODAY, 'hi', post)).ok, false);
+  await finish(kv);
+  const first = value(await commentOnResult(kv, USER, TODAY, ' hi ', post));
+  assert.equal(
+    first.url,
+    'https://www.reddit.com/r/keydle_dev/comments/abc/x/def/'
+  );
+  assert.equal(posted.length, 1);
+  assert.match(
+    posted[0] ?? '',
+    /^hi\n\n\^\(Keydle #\d+ \| Score: 1,000\/2,000/
+  );
+  assert.equal(
+    (await commentOnResult(kv, USER, TODAY, 'again', post)).ok,
+    false
+  );
+  assert.equal(posted.length, 1);
+});
+
+void test('comment: a blank comment is just the stats line', async () => {
+  const kv = createFakeKv();
+  await finish(kv);
+  let text = '';
+  value(
+    await commentOnResult(kv, USER, TODAY, undefined, async (t) => {
+      text = t;
+      return {};
+    })
+  );
+  assert.match(text, /^\^\(Keydle #/);
+});
+
+void test('comment: over 500 characters or not text is refused, nothing posted', async () => {
+  const kv = createFakeKv();
+  await finish(kv);
+  let calls = 0;
+  const post = async () => {
+    calls++;
+    return {};
+  };
+  const tooLong = 'x'.repeat(COMMENT_MAX_LENGTH + 1);
+  const long = await commentOnResult(kv, USER, TODAY, tooLong, post);
+  assert.equal(long.ok, false);
+  if (!long.ok) assert.equal(long.status, 400);
+  assert.equal(
+    (await commentOnResult(kv, USER, TODAY, { text: 'x' }, post)).ok,
+    false
+  );
+  assert.equal(calls, 0);
+  // Exactly 500 is fine.
+  value(
+    await commentOnResult(kv, USER, TODAY, 'x'.repeat(COMMENT_MAX_LENGTH), post)
+  );
+  assert.equal(calls, 1);
+});
+
+void test('comment: a double tap posts one comment', async () => {
+  const kv = createFakeKv();
+  await finish(kv);
+  let calls = 0;
+  const post = async () => {
+    calls++;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return {};
+  };
+  await Promise.all([
+    commentOnResult(kv, USER, TODAY, 'a', post),
+    commentOnResult(kv, USER, TODAY, 'b', post),
+  ]);
+  assert.equal(calls, 1);
+});
+
+void test('comment: if Reddit fails, the player can try again', async () => {
+  const kv = createFakeKv();
+  await finish(kv);
+  await assert.rejects(
+    commentOnResult(kv, USER, TODAY, 'a', async () => {
+      throw new Error('reddit down');
+    })
+  );
+  value(await commentOnResult(kv, USER, TODAY, 'a', async () => ({})));
+});
+
+void test('comment: marking a result commented keeps its original expiry', async () => {
+  const kv = createFakeKv();
+  await finish(kv);
+  const key = keys.result(TODAY, USER);
+  const before = kv.expiresAt(key);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  value(await commentOnResult(kv, USER, TODAY, '', async () => ({})));
+  const after = kv.expiresAt(key);
+  assert.ok(before !== undefined && after !== undefined);
+  assert.ok(Math.abs(after - before) < 1000, `${before} -> ${after}`);
+});
+
+// ---------- Posting ----------
+
+const postDeps = (kv: FakeKv) => {
+  let made = 0;
+  const deps: PostDeps = {
+    kv,
+    subredditName: 'keydle_dev',
+    submitPost: async ({ puzzle }) => {
+      made++;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return {
+        id: `t3_p${puzzle}_${made}`,
+        permalink: `/r/keydle_dev/comments/p${puzzle}_${made}/`,
+      };
+    },
+  };
+  return { deps, made: () => made };
+};
+
+void test('posting: scheduler, install, upgrade and menu all at once make one post', async () => {
+  const kv = createFakeKv();
+  const { deps, made } = postDeps(kv);
+  const results = await Promise.all([
+    ensureDailyPost(deps, TODAY),
+    ensureDailyPost(deps, TODAY),
+    ensureDailyPost(deps, TODAY),
+    ensureDailyPost(deps, TODAY, true),
+  ]);
+  assert.equal(made(), 1);
+  // Later calls (every hour) find it and make nothing.
+  for (let i = 0; i < 5; i++) {
+    const again = await ensureDailyPost(deps, TODAY);
+    assert.equal(again?.created, false);
+  }
+  assert.equal(made(), 1);
+  const created = results.filter((r) => r?.created);
+  assert.equal(created.length, 1);
+  const again = await ensureDailyPost(deps, TODAY);
+  assert.equal(again?.postId, created[0]?.postId);
+});
+
+void test('posting: a new day gets its own post', async () => {
+  const kv = createFakeKv();
+  const { deps, made } = postDeps(kv);
+  await ensureDailyPost(deps, TODAY);
+  await ensureDailyPost(deps, TODAY + 1);
+  assert.equal(made(), 2);
+});
+
+void test('posting: a post a moderator deleted is not remade by the hourly job, only by the menu', async () => {
+  const kv = createFakeKv();
+  const { deps, made } = postDeps(kv);
+  const first = await ensureDailyPost(deps, TODAY);
+  assert.ok(first);
+  await forgetPost(kv, first.postId);
+  assert.equal(await todayUrl(kv, 'keydle_dev', TODAY), null);
+  assert.equal(await ensureDailyPost(deps, TODAY), undefined);
+  assert.equal(made(), 1);
+  const forced = await ensureDailyPost(deps, TODAY, true);
+  assert.equal(forced?.created, true);
+  assert.equal(made(), 2);
+  assert.equal(
+    await ensureDailyPost(deps, TODAY, true).then((p) => p?.created),
+    false
+  );
+});
+
+void test('posting: a post knows its puzzle from post data or the stored mapping', async () => {
+  const kv = createFakeKv();
+  const { deps } = postDeps(kv);
+  const post = await ensureDailyPost(deps, 7);
+  assert.ok(post);
+  assert.equal(await puzzleForPost(kv, post.postId, undefined, 99), 7);
+  assert.equal(await puzzleForPost(kv, 't3_other', { puzzle: 5 }, 99), 5);
+  assert.equal(await puzzleForPost(kv, 't3_other', { puzzle: 'x' }, 99), 99);
+  assert.equal(await puzzleForPost(kv, undefined, undefined, 99), 99);
+});
+
+// ---------- TTLs ----------
+
+void test('TTL: every per-puzzle key expires within 30 days', async () => {
+  const kv = createFakeKv();
+  const { deps } = postDeps(kv);
+  const post = await ensureDailyPost(deps, TODAY);
+  assert.ok(post);
+  // Two players: one finishes and comments, one stops mid-game.
+  await finish(kv);
+  value(await commentOnResult(kv, USER, TODAY, 'hi', async () => ({})));
+  const bob: DailyCtx = { ...ctx, userId: 't2_bob' };
+  await startPlaying(kv, DEFAULT_SETTINGS, bob);
+  value(await pressDaily(kv, bob, 0, 60));
+  await forgetPost(kv, 't3_unknown');
+
+  const limit = Date.now() + PUZZLE_DATA_TTL * 1000 + 1000;
+  const perPuzzle = kv.keys().filter((k) => k.startsWith('day:'));
+  assert.ok(perPuzzle.includes(keys.result(TODAY, USER)));
+  assert.ok(perPuzzle.includes(keys.dayScores(TODAY)));
+  assert.ok(perPuzzle.includes(keys.attempt(TODAY, 't2_bob')));
+  assert.ok(perPuzzle.includes(keys.dayPost(TODAY)));
+  for (const key of perPuzzle) {
+    const at = kv.expiresAt(key);
+    assert.ok(at !== undefined, `${key} never expires`);
+    assert.ok(at <= limit, `${key} lives longer than 30 days`);
+  }
+  // The full 30 days for results and leaderboards.
+  for (const key of [keys.result(TODAY, USER), keys.dayScores(TODAY)]) {
+    const at = kv.expiresAt(key) ?? 0;
+    assert.ok(at > Date.now() + (PUZZLE_DATA_TTL - 60) * 1000, key);
+  }
+});
+
+// ---------- Deleted users ----------
+
+void test('wipe: forgetting a user removes every trace of them', async () => {
+  const kv = createFakeKv();
+  const bob: DailyCtx = { ...ctx, userId: 't2_bob' };
+  // Alice: yesterday's and today's dailies, a comment flag, a Zen run in progress, a cached name.
+  const yesterday: DailyCtx = { ...ctx, puzzle: TODAY - 1, today: TODAY - 1 };
+  const m1 = await startPlaying(kv, DEFAULT_SETTINGS, yesterday);
+  value(await submitDaily(kv, yesterday, notesOf(m1)));
+  await finish(kv);
+  await startZen(kv, USER, TODAY, 's', allOff);
+  value(await zenPhrase(kv, USER, 0, notesOf(zenMelody('s', 0))));
+  await kv.set(keys.name(USER), 'alice');
+  // Bob plays too, and must be untouched.
+  const m2 = await startPlaying(kv, DEFAULT_SETTINGS, bob);
+  value(await submitDaily(kv, bob, notesOf(m2)));
+
+  await forgetUser(kv, USER, TODAY);
+
+  // Only short request locks (60 seconds) may outlive the wipe briefly.
+  const soon = Date.now() + 61_000;
+  for (const key of kv.keys()) {
+    if (!key.includes(USER)) continue;
+    const at = kv.expiresAt(key);
+    assert.ok(at !== undefined && at <= soon, `${key} still exists`);
+  }
+  for (const board of [
+    keys.lifetime(),
+    keys.zenBoard(),
+    keys.dayScores(TODAY),
+    keys.dayScores(TODAY - 1),
+  ]) {
+    assert.equal(await kv.zScore(board, USER), undefined, board);
+  }
+  assert.equal((await getStats(kv, USER, TODAY)).played, 0);
+  assert.equal((await getStats(kv, 't2_bob', TODAY)).played, 1);
+  assert.ok((await kv.zScore(keys.dayScores(TODAY), 't2_bob')) !== undefined);
+});
