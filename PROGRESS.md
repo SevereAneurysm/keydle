@@ -5,8 +5,8 @@ Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-p
 ## Steps
 
 - [x] 1. Baseline: install, run all five checks, fix failures
-- [ ] 2. Read the whole codebase, compare with the spec, fix real mismatches and bugs
-- [ ] 3. Unit tests for shared logic (scoring table, marks/E, multiplier cap, melody rules, puzzle number, streaks, Zen)
+- [x] 2. Read the whole codebase, compare with the spec, fix real mismatches and bugs
+- [x] 3. Unit tests for shared logic (scoring table, marks/E, multiplier cap, melody rules, puzzle number, streaks, Zen)
 - [ ] 4. Server robustness (one attempt, press ordering, settings lock, idempotent hooks, server-side scoring, comment length, 30-day TTLs)
 - [ ] 5. Compliance (user-data wipe, runAs USER, README, no trademarks/Snoo)
 - [ ] 6. Small, safe polish (320px, visible focus, reduced motion)
@@ -20,3 +20,27 @@ Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-p
 - Environment note: the cloud session has Node 22.23.5 and could not install Node 24.18.0
   (nodejs.org is blocked by the network allowlist). Checks were run on Node 22; `--experimental-strip-types`
   works there. CI (`.github/workflows/ci.yaml`) should be relied on for the Node 24 run.
+- Step 2 fixes (bugs, not design):
+  - Streak went backwards (and reset) if yesterday's attempt was finished after today's puzzle. Moved rules to
+    `src/shared/streak.ts`; a late finish of an older puzzle now leaves the streak alone.
+  - `ensureDailyPost` could create two posts for one day if two callers raced around the lock release;
+    it now re-checks after claiming the lock.
+  - `/daily/press` let the saved list grow past 8; now capped at the melody length.
+  - Double submit returned an error; it now returns the first submit's result (409 only while marking).
+  - Comments over 500 chars are now rejected (400) instead of silently cut; a lock stops a double tap or
+    second tab posting two runAs USER comments.
+  - A failed `getUserById` call made the whole leaderboard fail; it now skips that row and never wipes the user.
+  - A Zen phrase sent twice could be scored twice; now locked per run + phrase.
+  - Client sent presses fire-and-forget, so they could arrive out of order and be dropped; now queued.
+  - Multiplier capped explicitly with `MAX_MULTIPLIER` (it already maxed at 2.0x by construction).
+- Step 3: `src/server/tests/rules.test.ts` (26 tests): spec score table end to end, formula at every E/length/
+  multiplier, marks at every key distance, E, all 16 switch combos, melody range/bars/tonic/key/raised 7th/
+  chord/70-30 split/determinism, 00:00 UTC rollover incl. time zones, streaks, Zen growth and lives.
+  Extracted `advanceZen` into `src/shared/game.ts` to make Zen lives testable.
+- Flagged, not changed (design): the guide note only applies in ear-only mode (all three aids off), and the
+  🎯 tag only appears there. The spec just says "on by default; off adds 🎯". With highlights on the first
+  note is lit anyway, so this looks intentional.
+- Flagged, not changed: "chord tones on strong beats" and "stepwise" are strong weightings in the generator,
+  not hard rules. Tests check every note is in the key and leaps stay within an octave.
+- Stopped after step 3. Next: step 4 (server robustness tests). Plan: make the daily/zen handlers take a
+  Redis-like dependency so they can be tested against an in-memory fake.
