@@ -187,6 +187,11 @@ button:disabled {
   z-index: 1;
 }
 
+/* Neighbouring keys cover an outside ring, so piano keys show focus inside the key. */
+.key:focus-visible {
+  outline-offset: -4px;
+}
+
 .key-black {
   height: 60%;
   background: linear-gradient(#22232c, var(--ebony) 70%);
@@ -550,5 +555,7 @@ button:disabled {
   *::before,
   *::after {
     transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    scroll-behavior: auto !important;
   }
 }

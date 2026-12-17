@@ -28,7 +28,12 @@ export const CommentComposer = ({
   useEffect(() => {
     onOpenChange(showing);
     if (showing)
-      box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      box.current?.scrollIntoView({
+        block: 'nearest',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'auto'
+          : 'smooth',
+      });
     return () => onOpenChange(false);
   }, [showing, onOpenChange]);
 
