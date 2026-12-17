@@ -18,13 +18,13 @@ Each note is marked:
 
 After you finish, **Play answer** replays the melody with the keys lit up, and **Play mine** replays what you played, coloured by how each note went.
 
-You get one attempt per daily puzzle. A new puzzle is posted every day at 00:00 UTC.
+You get one attempt per daily puzzle. A new puzzle is posted every day at 00:00 UTC. A puzzle you started before then can still be finished.
 
 ## Scoring
 
 - A perfect run is worth 1,000 points at 1.0x, up to 2,000 points at 2.0x.
 - Mistakes: a red counts as 1, a yellow as ½.
-- Each mistake costs more than the one before, so one slip barely hurts but several add up fast. The score is the higher of `1 − (mistakes ÷ (0.6 × notes))²` and `0.2 × accuracy`, so even a rough attempt earns a few points for every note you got right.
+- Each mistake costs more than the last. The score is the higher of `1 − (mistakes ÷ (0.6 × notes))²` and `0.2 × accuracy`, so even a rough attempt earns a few points for every note you got right.
 - Accuracy is the share of the melody you got right (a yellow counts as half).
 - Your daily points add up to your lifetime total. Playing on consecutive days builds a streak.
 
@@ -52,7 +52,7 @@ After finishing, tap **Share as a comment**. You can add your own words (optiona
 >
 > ^(Keydle #12 | Score: 1,914/2,000 | Accuracy: 94% | Multiplier: 2.0x | Highlights off, Sheet music off, Note names off, Guide note off 🎯 | 🟩🟩🟨🟩🟩🟩🟩🟩)
 
-The comment is posted from your own Reddit account, only when you tap **Post comment**. It is never posted automatically, and you can delete it like any other comment.
+The comment is posted from your own Reddit account (Reddit may ask your permission first), only when you tap **Post comment**. It is never posted automatically, and you can delete it like any other comment.
 
 ## Zen mode
 
@@ -81,15 +81,15 @@ Keydle keeps only what the game needs, linked to your Reddit user ID:
 - Your attempt and result for each puzzle, and that puzzle's leaderboard. These are deleted after 30 days.
 - A Zen run in progress (deleted after a day).
 
-Usernames are not stored; leaderboards look them up from Reddit (cached for a day). If an account is deleted, Keydle removes all of that user's data the next time it appears on a leaderboard.
+Usernames are looked up from Reddit when leaderboards are shown (cached for a day). Keydle regularly checks player accounts, and when Reddit no longer knows an account, all of that user's data is deleted.
 
 ## Development
 
 Built with Devvit Web (React, Tailwind, Hono, Redis) and Tone.js.
 
 - `npm run dev`: playtest on your test subreddit
-- `npm run test:unit`: run the melody and scoring tests
-- `npm run test:types` and `npm run lint`: checks
+- `npm run test:unit`: unit tests (rules, melodies, server logic)
+- `npm run test:types`, `npm run lint`, `npm run build`: checks
 - `npm run deploy`: upload a new version; `npm run launch`: submit for review
 
 Fonts: Young Serif and Noto Music, both under the SIL Open Font License.
