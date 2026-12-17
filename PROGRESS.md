@@ -1,3 +1,5 @@
+ALL DONE
+
 # Keydle v1 launch-readiness — progress
 
 Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-polish` → `main`.
@@ -9,8 +11,8 @@ Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-p
 - [x] 3. Unit tests for shared logic (scoring table, marks/E, multiplier cap, melody rules, puzzle number, streaks, Zen)
 - [x] 4. Server robustness (one attempt, press ordering, settings lock, idempotent hooks, server-side scoring, comment length, 30-day TTLs)
 - [x] 5. Compliance (user-data wipe, runAs USER, README, no trademarks/Snoo)
-- [ ] 6. Small, safe polish (320px, visible focus, reduced motion)
-- [ ] 7. Update AGENTS.md commands and stack
+- [x] 6. Small, safe polish (320px, visible focus, reduced motion)
+- [x] 7. Update AGENTS.md commands and stack
 
 ## Log
 
@@ -69,4 +71,14 @@ Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-p
     updated dev commands. 987 words in total, so the overview is within 1000.
   - Trademarks: no images in the repo, no Snoo, no Reddit logos or colours. "Reddit" appears only in
     plain descriptive text ("your Reddit account").
-- Next: step 6 (320px, focus, reduced motion).
+- Step 6: checked with Playwright (scratch script, not committed) against the built client with mocked
+  `/api` responses: every screen (new, listening, playing, done, comment box, missed, settings, help, Zen,
+  stats, splash) at 320px wide has no horizontal overflow. Tabbing shows an amber focus ring on every
+  control except the white piano keys, where neighbouring keys hid it; piano keys now draw the ring inside
+  the key (`outline-offset: -4px`). Reduced motion now also zeroes animations and smooth scrolling, and the
+  comment box scrolls into view without animation. Nothing else visual changed.
+- Step 7: AGENTS.md now lists the real commands (`test:types`, `lint`, `test:unit`, `build`), the real
+  stack (no tRPC: fetch + shared types), Node 24.18.0, and the `routes/` vs `core/` server layout.
+- Final checks: `npm ci`, `test:types`, `lint`, `test:unit` (75 tests), `build` all pass locally (Node 22).
+  CI on the PR (Node 24.18.0) passed on earlier pushes of this run.
+- PR #9 description rewritten with the summary and the manual checklist.
