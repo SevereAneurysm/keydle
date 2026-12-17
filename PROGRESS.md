@@ -8,7 +8,7 @@ Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-p
 - [x] 2. Read the whole codebase, compare with the spec, fix real mismatches and bugs
 - [x] 3. Unit tests for shared logic (scoring table, marks/E, multiplier cap, melody rules, puzzle number, streaks, Zen)
 - [x] 4. Server robustness (one attempt, press ordering, settings lock, idempotent hooks, server-side scoring, comment length, 30-day TTLs)
-- [ ] 5. Compliance (user-data wipe, runAs USER, README, no trademarks/Snoo)
+- [x] 5. Compliance (user-data wipe, runAs USER, README, no trademarks/Snoo)
 - [ ] 6. Small, safe polish (320px, visible focus, reduced motion)
 - [ ] 7. Update AGENTS.md commands and stack
 
@@ -56,4 +56,17 @@ Branch: `keydle-v1-polish` (from `keydle-v1` @ b31ad2e). Target PR: `keydle-v1-p
   - The in-progress attempt key keeps its 2-day TTL (shorter than 30 days; it's deleted on submit anyway).
   - Marking a result as commented now keeps its original expiry instead of restarting the 30 days.
   - Short lock keys that contain a user ID are not deleted by the wipe; they expire within 60 s.
-- Next: step 5 (compliance).
+- Step 5:
+  - Wipe: Devvit has no account-deletion trigger, and before this a deleted user was only wiped if they
+    showed up in a top-10 leaderboard. Added a `users` sorted set (score = last time we knew the account
+    existed) and `sweepUsers` in the hourly job: checks the 50 accounts checked longest ago (not seen for a
+    day), wipes any Reddit no longer knows, never wipes on a failed lookup. Tested.
+    Note: `getUserById` also returns nothing for suspended accounts, so they are wiped too (same as before).
+  - runAs USER: the only `submitComment` call is `/api/daily/comment` with `runAs: 'USER'`, reached only from
+    the "Post comment" button after "Share as a comment". `devvit.json` asks only for `SUBMIT_COMMENT`.
+    Server enforces one comment per result and the 500-char limit. Nothing about playing depends on it.
+  - README: corrected the deleted-account text, mentioned late finishes and Reddit's permission prompt,
+    updated dev commands. 987 words in total, so the overview is within 1000.
+  - Trademarks: no images in the repo, no Snoo, no Reddit logos or colours. "Reddit" appears only in
+    plain descriptive text ("your Reddit account").
+- Next: step 6 (320px, focus, reduced motion).
