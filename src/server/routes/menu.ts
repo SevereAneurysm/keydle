@@ -1,42 +1,34 @@
 import { Hono } from 'hono';
 import type { UiResponse } from '@devvit/web/shared';
-import { context } from '@devvit/web/server';
-import { createPost } from '../core/post';
+import { postDeps } from '../core/devvit.ts';
+import { ensureDailyPost } from '../core/posts.ts';
 
 export const menu = new Hono();
 
-menu.post('/post-create', async (c) => {
+/** Moderator menu: post today's Keydle now (or open it, if it already exists). */
+menu.post('/post-daily', async (c) => {
   try {
-    const post = await createPost();
-
+    const post = await ensureDailyPost(postDeps(), undefined, true);
+    if (!post) {
+      return c.json<UiResponse>(
+        { showToast: 'Today’s Keydle is being posted. Refresh in a moment.' },
+        200
+      );
+    }
     return c.json<UiResponse>(
       {
-        navigateTo: `https://reddit.com/r/${context.subredditName}/comments/${post.id}`,
+        showToast: post.created
+          ? 'Posted today’s Keydle'
+          : 'Today’s Keydle is already posted',
+        navigateTo: post.url,
       },
       200
     );
   } catch (error) {
-    console.error(`Error creating post: ${error}`);
+    console.error('Error posting daily Keydle', error);
     return c.json<UiResponse>(
-      {
-        showToast: 'Failed to create post',
-      },
+      { showToast: 'Couldn’t post today’s Keydle. Try again in a minute.' },
       400
     );
   }
-});
-
-menu.post('/example-form', async (c) => {
-  return c.json<UiResponse>(
-    {
-      showForm: {
-        name: 'exampleForm',
-        form: {
-          title: 'Example form',
-          fields: [{ name: 'message', label: 'Message', type: 'string' }],
-        },
-      },
-    },
-    200
-  );
 });

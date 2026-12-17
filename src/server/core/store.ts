@@ -1,0 +1,259 @@
+// Everything Keydle keeps in Redis, in one place.
+//
+// What is stored:
+// - per user (by Reddit user ID): lifetime points, games played, streaks, best Zen score, settings
+// - per puzzle: each player's attempt and result, and that day's leaderboard (deleted after 30 days)
+// - leaderboards of user IDs (usernames are looked up live from Reddit and cached for a day)
+// - a Zen run in progress (deleted after a day)
+// When Reddit says a user no longer exists, all of their data is removed (see forgetUser).
+
+import { randomUUID } from 'node:crypto';
+import type { Kv } from './kv.ts';
+import type { DailyResult, UserStats } from '../../shared/api.ts';
+import { currentStreak, nextStreak } from '../../shared/streak.ts';
+import {
+  cleanSettings,
+  DEFAULT_SETTINGS,
+  type Settings,
+} from '../../shared/game.ts';
+
+const DAY_SECONDS = 24 * 60 * 60;
+export const PUZZLE_DATA_TTL = 30 * DAY_SECONDS;
+
+// Per-puzzle keys all start with `day:` and every one of them expires (see the TTL test).
+export const keys = {
+  salt: () => 'salt',
+  user: (userId: string) => `user:${userId}`,
+  attempt: (puzzle: number, userId: string) =>
+    `day:${puzzle}:attempt:${userId}`,
+  result: (puzzle: number, userId: string) => `day:${puzzle}:result:${userId}`,
+  dayScores: (puzzle: number) => `day:${puzzle}:scores`,
+  dayPost: (puzzle: number) => `day:${puzzle}:post`,
+  dayPostLock: (puzzle: number) => `day:${puzzle}:post-lock`,
+  postPuzzle: (postId: string) => `post:${postId}`,
+  postUrl: (postId: string) => `post:${postId}:url`,
+  lifetime: () => 'lb:lifetime',
+  zenBoard: () => 'lb:zen',
+  zenRun: (userId: string) => `zen:${userId}`,
+  name: (userId: string) => `name:${userId}`,
+  /** Every user Keydle holds data for; score = when we last knew the account existed (ms). */
+  users: () => 'users',
+};
+
+const expiresIn = (seconds: number): Date =>
+  new Date(Date.now() + seconds * 1000);
+
+/** A random secret made once per install, so melodies can't be worked out from the public code. */
+export const getSalt = async (kv: Kv): Promise<string> => {
+  const existing = await kv.get(keys.salt());
+  if (existing) return existing;
+  await kv.set(keys.salt(), randomUUID(), { nx: true });
+  return (await kv.get(keys.salt())) ?? 'keydle';
+};
+
+// ---------- Users ----------
+
+/** Notes that Keydle holds data for this user, so the account check can find them later. */
+const noteUser = async (kv: Kv, userId: string): Promise<void> => {
+  await kv.zAdd(keys.users(), { member: userId, score: Date.now() });
+};
+
+const toInt = (value: string | undefined): number => {
+  const n = Number.parseInt(value ?? '', 10);
+  return Number.isFinite(n) ? n : 0;
+};
+
+export const getStats = async (
+  kv: Kv,
+  userId: string,
+  today: number
+): Promise<UserStats> => {
+  const data = await kv.hGetAll(keys.user(userId));
+  const streak = currentStreak(
+    {
+      lastDay: toInt(data.lastDay),
+      streak: toInt(data.streak),
+      bestStreak: toInt(data.bestStreak),
+    },
+    today
+  );
+  return {
+    points: toInt(data.points),
+    played: toInt(data.played),
+    streak,
+    bestStreak: toInt(data.bestStreak),
+    zenBest: toInt(data.zenBest),
+  };
+};
+
+export const getSettings = async (
+  kv: Kv,
+  userId: string
+): Promise<Settings> => {
+  const raw = await kv.hGet(keys.user(userId), 'settings');
+  if (!raw) return DEFAULT_SETTINGS;
+  try {
+    return cleanSettings(JSON.parse(raw));
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+};
+
+export const saveSettings = async (
+  kv: Kv,
+  userId: string,
+  settings: Settings
+): Promise<void> => {
+  await kv.hSet(keys.user(userId), { settings: JSON.stringify(settings) });
+  await noteUser(kv, userId);
+};
+
+/** Records a finished daily: lifetime points, streak, and leaderboards. */
+export const recordDaily = async (
+  kv: Kv,
+  userId: string,
+  result: DailyResult
+): Promise<void> => {
+  const userKey = keys.user(userId);
+  await noteUser(kv, userId);
+  const data = await kv.hGetAll(userKey);
+  const next = nextStreak(
+    {
+      lastDay: toInt(data.lastDay),
+      streak: toInt(data.streak),
+      bestStreak: toInt(data.bestStreak),
+    },
+    result.puzzle
+  );
+  await kv.hSet(userKey, {
+    lastDay: String(next.lastDay),
+    streak: String(next.streak),
+    bestStreak: String(next.bestStreak),
+  });
+  const points = await kv.hIncrBy(userKey, 'points', result.points);
+  await kv.hIncrBy(userKey, 'played', 1);
+  await kv.zAdd(keys.lifetime(), { member: userId, score: points });
+  const dayKey = keys.dayScores(result.puzzle);
+  await kv.zAdd(dayKey, { member: userId, score: result.points });
+  await kv.expire(dayKey, PUZZLE_DATA_TTL);
+};
+
+/** Saves a Zen score if it beats the player's best. Returns the best. */
+export const recordZen = async (
+  kv: Kv,
+  userId: string,
+  score: number
+): Promise<{ best: number; newBest: boolean }> => {
+  const best = toInt(await kv.hGet(keys.user(userId), 'zenBest'));
+  if (score <= best) return { best, newBest: false };
+  await kv.hSet(keys.user(userId), { zenBest: String(score) });
+  await noteUser(kv, userId);
+  await kv.zAdd(keys.zenBoard(), { member: userId, score });
+  return { best: score, newBest: true };
+};
+
+// ---------- JSON helpers ----------
+
+export const readJson = async <T>(
+  kv: Kv,
+  key: string,
+  check: (value: unknown) => value is T
+): Promise<T | undefined> => {
+  const raw = await kv.get(key);
+  if (!raw) return undefined;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return check(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+export const writeJson = async (
+  kv: Kv,
+  key: string,
+  value: unknown,
+  ttlSeconds: number
+): Promise<void> => {
+  await kv.set(key, JSON.stringify(value), {
+    expiration: expiresIn(ttlSeconds),
+  });
+};
+
+/**
+ * Rewrites a JSON value without pushing back its expiry
+ * (e.g. marking a result as commented keeps its original 30 days).
+ */
+export const rewriteJson = async (
+  kv: Kv,
+  key: string,
+  value: unknown,
+  fallbackTtlSeconds: number
+): Promise<void> => {
+  const expiresAt = await kv.expireTime(key);
+  await kv.set(key, JSON.stringify(value), {
+    expiration:
+      expiresAt > 0
+        ? new Date(expiresAt * 1000)
+        : expiresIn(fallbackTtlSeconds),
+  });
+};
+
+// ---------- Deleted accounts ----------
+
+/** Removes every trace of a user who no longer exists on Reddit. */
+export const forgetUser = async (
+  kv: Kv,
+  userId: string,
+  today: number
+): Promise<void> => {
+  await kv.del(keys.user(userId), keys.zenRun(userId), keys.name(userId));
+  await kv.zRem(keys.lifetime(), [userId]);
+  await kv.zRem(keys.zenBoard(), [userId]);
+  await kv.zRem(keys.users(), [userId]);
+  // Per-puzzle data expires after 30 days anyway; remove it now.
+  for (let puzzle = today - 30; puzzle <= today; puzzle++) {
+    await kv.del(keys.attempt(puzzle, userId), keys.result(puzzle, userId));
+    await kv.zRem(keys.dayScores(puzzle), [userId]);
+  }
+};
+
+/** What Reddit says about an account: it exists, it's gone, or the lookup failed. */
+export type AccountCheck = 'exists' | 'gone' | 'unknown';
+
+/**
+ * Checks the accounts we haven't checked for longest (at most `batch`, and only ones
+ * not seen for a day) and wipes any that Reddit no longer knows.
+ * Runs from the hourly scheduler. Returns how many users were wiped.
+ */
+export const sweepUsers = async (
+  kv: Kv,
+  lookup: (userId: string) => Promise<AccountCheck>,
+  today: number,
+  batch = 50
+): Promise<number> => {
+  const oldest = await kv.zRange(keys.users(), 0, batch - 1, { by: 'rank' });
+  const dayAgo = Date.now() - DAY_SECONDS * 1000;
+  let wiped = 0;
+  for (const { member: userId, score } of oldest) {
+    if (score > dayAgo) break;
+    const check = await lookup(userId);
+    if (check === 'gone') {
+      await forgetUser(kv, userId, today);
+      wiped++;
+    } else if (check === 'exists') {
+      await noteUser(kv, userId);
+    }
+  }
+  return wiped;
+};
+
+export const cacheName = async (
+  kv: Kv,
+  userId: string,
+  username: string
+): Promise<void> => {
+  await kv.set(keys.name(userId), username, {
+    expiration: expiresIn(DAY_SECONDS),
+  });
+};
