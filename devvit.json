@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "keydle",
+  "name": "keydle-sandbox",
   "permissions": {
     "redis": true,
     "reddit": {
@@ -35,11 +35,11 @@
   "menu": {
     "items": [
       {
-        "label": "Post today's Keydle",
-        "description": "Posts today's puzzle now, or opens it if it's already up",
+        "label": "Sandbox: new Keydle",
+        "description": "Starts a new sandbox puzzle and opens its post",
         "location": "subreddit",
         "forUserType": "moderator",
-        "endpoint": "/internal/menu/post-daily"
+        "endpoint": "/internal/menu/new-puzzle"
       }
     ]
   },
@@ -47,14 +47,6 @@
     "onAppInstall": "/internal/triggers/on-app-install",
     "onAppUpgrade": "/internal/triggers/on-app-upgrade",
     "onPostDelete": "/internal/triggers/on-post-delete"
-  },
-  "scheduler": {
-    "tasks": {
-      "daily-post": {
-        "endpoint": "/internal/scheduler/daily-post",
-        "cron": "0 * * * *"
-      }
-    }
   },
   "scripts": {
     "dev": "vite build --watch",

@@ -3,12 +3,13 @@ import type { OnPostDeleteRequest, TriggerResponse } from '@devvit/web/shared';
 import { redis } from '@devvit/web/server';
 import { postDeps } from '../core/devvit.ts';
 import { ensureDailyPost, forgetPost } from '../core/posts.ts';
+import { currentPuzzle } from '../core/sandbox.ts';
 
 export const triggers = new Hono();
 
 const postToday = async () => {
   try {
-    await ensureDailyPost(postDeps());
+    await ensureDailyPost(postDeps(), await currentPuzzle(redis));
   } catch (error) {
     console.error('Error posting daily Keydle', error);
   }

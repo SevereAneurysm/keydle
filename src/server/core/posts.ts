@@ -1,6 +1,6 @@
 // Daily posts: one post per puzzle, made by the app account.
 
-import { puzzleDateLabel, puzzleNumber } from '../../shared/daily.ts';
+import { puzzleNumber } from '../../shared/daily.ts';
 import type { Kv } from './kv.ts';
 import { keys, PUZZLE_DATA_TTL } from './store.ts';
 
@@ -71,7 +71,7 @@ export const ensureDailyPost = async (
 
     const post = await deps.submitPost({
       puzzle,
-      title: `Keydle #${puzzle}: ${puzzleDateLabel(puzzle)}`,
+      title: `Keydle sandbox #${puzzle}`,
       text: `Keydle #${puzzle}. Listen to a short melody, then play it back from memory. Open this post in the Reddit app or on new Reddit to play.`,
     });
     const url = `https://www.reddit.com${post.permalink}`;

@@ -1,6 +1,6 @@
 {
   "private": true,
-  "name": "keydle",
+  "name": "keydle-sandbox",
   "version": "0.0.0",
   "license": "BSD-3-Clause",
   "type": "module",
@@ -8,7 +8,7 @@
     "build": "vite build",
     "deploy": "npm run test:types && npm run lint && devvit upload",
     "dev": "devvit playtest",
-    "launch": "npm run deploy && devvit publish",
+    "launch": "echo This is the sandbox build. Publish from the main branch instead. && exit 1",
     "lint": "eslint \"src/**/*.{ts,tsx}\"",
     "login": "devvit login",
     "prettier": "prettier --write .",

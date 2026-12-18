@@ -17,7 +17,6 @@ import type {
   ZenStartResponse,
 } from '../../shared/api.ts';
 import { cleanSettings, DEFAULT_SETTINGS } from '../../shared/game.ts';
-import { puzzleNumber } from '../../shared/daily.ts';
 import {
   commentOnResult,
   dailyState,
@@ -32,6 +31,7 @@ import {
   type Outcome,
 } from '../core/play.ts';
 import { puzzleForPost, todayUrl } from '../core/posts.ts';
+import { currentPuzzle } from '../core/sandbox.ts';
 import {
   cacheName,
   forgetUser,
@@ -79,21 +79,24 @@ const reply = <T, R>(
         outcome.status
       );
 
-const thisPuzzle = () =>
-  puzzleForPost(redis, context.postId, context.postData, puzzleNumber());
+// Sandbox: "today" is the sandbox counter, not the date.
+const puzzleNumber = () => currentPuzzle(redis);
+
+const thisPuzzle = async () =>
+  puzzleForPost(redis, context.postId, context.postData, await puzzleNumber());
 
 /** The logged-in player, the puzzle this post belongs to, and today's puzzle. */
 const dailyCtx = async (): Promise<DailyCtx | undefined> => {
   const userId = context.userId;
   if (!userId) return undefined;
-  return { userId, puzzle: await thisPuzzle(), today: puzzleNumber() };
+  return { userId, puzzle: await thisPuzzle(), today: await puzzleNumber() };
 };
 
 // ---------- Init ----------
 
 api.get('/init', async (c) => {
   const userId = context.userId;
-  const today = puzzleNumber();
+  const today = await puzzleNumber();
   const puzzle = await thisPuzzle();
   const [settings, stats, daily, link] = await Promise.all([
     userId ? getSettings(redis, userId) : Promise.resolve(DEFAULT_SETTINGS),
@@ -248,7 +251,7 @@ const usernames = async (
 };
 
 api.get('/leaderboard', async (c) => {
-  const today = puzzleNumber();
+  const today = await puzzleNumber();
   const puzzle = await thisPuzzle();
   const top = (key: string) =>
     redis.zRange(key, 0, 9, { by: 'rank', reverse: true });
@@ -296,7 +299,13 @@ api.post('/zen/start', async (c) => {
   if (!userId) return needLogin(c);
   const body = await readBody(c);
   return c.json<ZenStartResponse>(
-    await startZen(redis, userId, puzzleNumber(), randomUUID(), body.settings)
+    await startZen(
+      redis,
+      userId,
+      await puzzleNumber(),
+      randomUUID(),
+      body.settings
+    )
   );
 });
 
