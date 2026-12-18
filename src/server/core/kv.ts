@@ -13,7 +13,10 @@ export type Kv = {
   del(...keys: string[]): Promise<void>;
   incrBy(key: string, value: number): Promise<number>;
   expire(key: string, seconds: number): Promise<void>;
-  /** Unix seconds when the key expires; negative if it has no expiry or doesn't exist. */
+  /**
+   * Documented as Unix seconds when the key expires, but Devvit returns seconds remaining.
+   * Negative if it has no expiry or doesn't exist. Read it through `keyExpiresAt` in store.ts.
+   */
   expireTime(key: string): Promise<number>;
   hGet(key: string, field: string): Promise<string | undefined>;
   hGetAll(key: string): Promise<Record<string, string>>;

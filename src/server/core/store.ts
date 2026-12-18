@@ -181,6 +181,27 @@ export const writeJson = async (
 };
 
 /**
+ * When a key expires, in milliseconds since 1970, or undefined if it never does.
+ *
+ * Devvit documents `expireTime` as a Unix timestamp in seconds (like Redis EXPIRETIME),
+ * but on Reddit it returns the seconds remaining (like Redis TTL). Reading a TTL as a
+ * timestamp gives a date in 1970, and Devvit turns a past expiry into 1 second, so the
+ * key vanished right after it was rewritten. Both answers are handled here: a live key
+ * can't have a timestamp in the past, so a small number must be seconds remaining.
+ */
+export const keyExpiresAt = async (
+  kv: Kv,
+  key: string,
+  now: number = Date.now()
+): Promise<number | undefined> => {
+  const raw = await kv.expireTime(key);
+  if (!Number.isFinite(raw) || raw <= 0) return undefined;
+  if (raw * 1000 > now) return raw * 1000; // a Unix timestamp
+  if (raw <= 366 * DAY_SECONDS) return now + raw * 1000; // seconds remaining
+  return undefined;
+};
+
+/**
  * Rewrites a JSON value without pushing back its expiry
  * (e.g. marking a result as commented keeps its original 30 days).
  */
@@ -190,11 +211,11 @@ export const rewriteJson = async (
   value: unknown,
   fallbackTtlSeconds: number
 ): Promise<void> => {
-  const expiresAt = await kv.expireTime(key);
+  const expiresAt = await keyExpiresAt(kv, key);
   await kv.set(key, JSON.stringify(value), {
     expiration:
-      expiresAt > 0
-        ? new Date(expiresAt * 1000)
+      expiresAt !== undefined
+        ? new Date(expiresAt)
         : expiresIn(fallbackTtlSeconds),
   });
 };

@@ -18,7 +18,16 @@ export type FakeKv = Kv & {
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-export const createFakeKv = (): FakeKv => {
+export type FakeKvOptions = {
+  /**
+   * What `expireTime` returns: 'remaining' seconds (what Devvit does on Reddit, the default)
+   * or a Unix 'timestamp' in seconds (what Devvit's docs and real Redis say).
+   */
+  expireTime?: 'remaining' | 'timestamp';
+};
+
+export const createFakeKv = (options: FakeKvOptions = {}): FakeKv => {
+  const expireTimeStyle = options.expireTime ?? 'remaining';
   const data = new Map<string, Entry>();
   const expiry = new Map<string, number>();
 
@@ -57,8 +66,14 @@ export const createFakeKv = (): FakeKv => {
       await tick();
       if (options?.nx && live(key)) return '';
       data.set(key, { kind: 'string', value });
-      if (options?.expiration) expiry.set(key, options.expiration.getTime());
-      else expiry.delete(key);
+      if (options?.expiration) {
+        // Like Devvit: the date becomes whole seconds from now, at least 1.
+        const seconds = Math.max(
+          1,
+          Math.floor((options.expiration.getTime() - Date.now()) / 1000)
+        );
+        expiry.set(key, Date.now() + seconds * 1000);
+      } else expiry.delete(key);
       return 'OK';
     },
     async del(...keys) {
@@ -84,7 +99,10 @@ export const createFakeKv = (): FakeKv => {
       await tick();
       if (!live(key)) return -2;
       const at = expiry.get(key);
-      return at === undefined ? -1 : Math.floor(at / 1000);
+      if (at === undefined) return -1;
+      return expireTimeStyle === 'timestamp'
+        ? Math.floor(at / 1000)
+        : Math.max(0, Math.ceil((at - Date.now()) / 1000));
     },
     async hGet(key, field) {
       await tick();
