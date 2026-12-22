@@ -23,6 +23,7 @@ export const PUZZLE_DATA_TTL = 30 * DAY_SECONDS;
 // Per-puzzle keys all start with `day:` and every one of them expires (see the TTL test).
 export const keys = {
   salt: () => 'salt',
+  firstPuzzle: () => 'first-puzzle',
   user: (userId: string) => `user:${userId}`,
   attempt: (puzzle: number, userId: string) =>
     `day:${puzzle}:attempt:${userId}`,
@@ -49,6 +50,33 @@ export const getSalt = async (kv: Kv): Promise<string> => {
   if (existing) return existing;
   await kv.set(keys.salt(), randomUUID(), { nx: true });
   return (await kv.get(keys.salt())) ?? 'keydle';
+};
+
+// ---------- Numbering ----------
+
+/**
+ * The puzzle this community calls Keydle #1: the day Keydle first ran there.
+ * Only the number players see changes; everything is stored under the internal
+ * puzzle number, so restarting at #1 never mixes up old and new data.
+ * Moderators can restart at #1 with the "Restart at Keydle #1" menu item.
+ */
+export const getFirstPuzzle = async (
+  kv: Kv,
+  today: number
+): Promise<number> => {
+  const read = async () => {
+    const n = Number.parseInt((await kv.get(keys.firstPuzzle())) ?? '', 10);
+    return Number.isInteger(n) ? n : undefined;
+  };
+  const stored = await read();
+  if (stored !== undefined) return stored;
+  await kv.set(keys.firstPuzzle(), String(today), { nx: true });
+  return (await read()) ?? today;
+};
+
+/** Makes `puzzle` this community's Keydle #1. */
+export const setFirstPuzzle = async (kv: Kv, puzzle: number): Promise<void> => {
+  await kv.set(keys.firstPuzzle(), String(puzzle));
 };
 
 // ---------- Users ----------

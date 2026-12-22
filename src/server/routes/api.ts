@@ -17,7 +17,7 @@ import type {
   ZenStartResponse,
 } from '../../shared/api.ts';
 import { cleanSettings, DEFAULT_SETTINGS } from '../../shared/game.ts';
-import { puzzleNumber } from '../../shared/daily.ts';
+import { displayNumber, puzzleNumber } from '../../shared/daily.ts';
 import {
   commentOnResult,
   dailyState,
@@ -35,6 +35,7 @@ import { puzzleForPost, todayUrl } from '../core/posts.ts';
 import {
   cacheName,
   forgetUser,
+  getFirstPuzzle,
   getSettings,
   getStats,
   keys,
@@ -82,6 +83,10 @@ const reply = <T, R>(
 const thisPuzzle = () =>
   puzzleForPost(redis, context.postId, context.postData, puzzleNumber());
 
+/** What this community calls a puzzle ("Keydle #n"). */
+const communityNumber = async (puzzle: number): Promise<number> =>
+  displayNumber(puzzle, await getFirstPuzzle(redis, puzzleNumber()));
+
 /** The logged-in player, the puzzle this post belongs to, and today's puzzle. */
 const dailyCtx = async (): Promise<DailyCtx | undefined> => {
   const userId = context.userId;
@@ -114,6 +119,7 @@ api.get('/init', async (c) => {
   return c.json<InitResponse>({
     type: 'init',
     puzzle,
+    number: await communityNumber(puzzle),
     today,
     todayUrl: link,
     loggedIn: Boolean(userId),
@@ -202,12 +208,14 @@ api.post('/daily/comment', async (c) => {
   if (!userId) return needLogin(c);
   if (!postId) return badRequest(c, 'Open a Keydle post to share your result.');
   const body = await readBody(c);
+  const puzzle = await thisPuzzle();
   const outcome = await commentOnResult(
     redis,
     userId,
-    await thisPuzzle(),
+    puzzle,
     body.text,
-    (text) => reddit.submitComment({ id: postId, text, runAs: 'USER' })
+    (text) => reddit.submitComment({ id: postId, text, runAs: 'USER' }),
+    await communityNumber(puzzle)
   );
   return reply(c, outcome, (v): CommentResponse => v);
 });
@@ -282,6 +290,7 @@ api.get('/leaderboard', async (c) => {
       .map((entry, i) => ({ ...entry, rank: i + 1 }));
   return c.json<LeaderboardResponse>({
     puzzle,
+    number: await communityNumber(puzzle),
     players,
     today: toEntries(day),
     allTime: toEntries(allTime),
