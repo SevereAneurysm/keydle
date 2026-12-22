@@ -4,9 +4,8 @@ export const HowToPlay = ({ onClose }: { onClose: () => void }) => (
   <Sheet title="How to play" onClose={onClose}>
     <div className="flex flex-col gap-3 text-[0.95rem] leading-relaxed">
       <p>
-        Every day there’s a new 8-note melody. Listen up to three times, then
-        play it back on the keyboard from memory. Every key you press counts, so
-        take your time.
+        Listen to a new 8 note melody up to three times each day. 
+        Play it back on the keyboard from memory as best you can!
       </p>
       <div className="flex flex-col gap-1.5">
         <p>
@@ -21,20 +20,17 @@ export const HowToPlay = ({ onClose }: { onClose: () => void }) => (
         </p>
       </div>
       <p>
-        A perfect run is worth 1,000 points. Each mistake costs more than the
-        one before, so one slip barely hurts, but several add up fast. Every
-        note you get right still earns a few points.
+        A perfect run is worth 1,000 points without multipliers. Each mistake costs more than the
+        one before, so don't fret if you miss only a couple!
       </p>
       <p>
-        <strong>Difficulty.</strong> In Settings you can switch off the aids:
-        key highlights, sheet music and note names. Each one you switch off
-        raises your multiplier, up to 2.0x. With all three off, the first note
+        <strong>Difficulty.</strong> In Settings you can switch off the aids which will
+        raise your multiplier up to 2.0x. With all three off, the first note
         is marked for you (the guide note) unless you turn that off too.
       </p>
       <p>
         <strong>Zen mode</strong> is endless practice. Each short phrase plays
-        once, then you get one bar of silence before you play it back. Only your
-        best Zen run is saved.
+        once, then you get one bar of silence before you play it back. 
       </p>
       <p className="muted text-sm">
         On a computer you can also play with your keyboard: A S D F G H J K L ;
