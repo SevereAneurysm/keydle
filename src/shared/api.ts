@@ -39,8 +39,10 @@ export type DailyState =
 
 export type InitResponse = {
   type: 'init';
-  /** The puzzle this post belongs to. */
+  /** The puzzle this post belongs to (internal number; use for dates). */
   puzzle: number;
+  /** What this community calls this puzzle: "Keydle #number". */
+  number: number;
   /** Today's puzzle number. */
   today: number;
   /** Link to today's post, when this post is an older puzzle. */
@@ -72,6 +74,8 @@ export type LeaderboardEntry = {
 };
 export type LeaderboardResponse = {
   puzzle: number;
+  /** What this community calls the puzzle. */
+  number: number;
   players: number;
   today: LeaderboardEntry[];
   allTime: LeaderboardEntry[];

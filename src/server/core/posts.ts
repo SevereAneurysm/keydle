@@ -35,11 +35,14 @@ const urlFor = async (
  * Makes sure the puzzle has a post. Safe to call any number of times, from any number
  * of places at once (hourly scheduler, install/upgrade triggers, moderator menu).
  * With `force`, a post is made even if a moderator deleted the earlier one.
+ * With `replace`, a new post is made even if one exists (used when restarting at #1,
+ * because the old post's title has the old number). The old post still works.
  */
 export const ensureDailyPost = async (
   deps: PostDeps,
   puzzle: number = puzzleNumber(),
-  force = false
+  force = false,
+  replace = false
 ): Promise<DailyPost | undefined> => {
   const { kv, subredditName } = deps;
   const existingPost = async (): Promise<DailyPost | 'deleted' | undefined> => {
@@ -53,7 +56,7 @@ export const ensureDailyPost = async (
     };
   };
 
-  const before = await existingPost();
+  const before = replace ? undefined : await existingPost();
   if (before === 'deleted' && !force) return undefined;
   if (before && before !== 'deleted') return before;
 
@@ -65,7 +68,7 @@ export const ensureDailyPost = async (
 
   try {
     // Another caller may have made the post between our first check and our claim.
-    const after = await existingPost();
+    const after = replace ? undefined : await existingPost();
     if (after === 'deleted' && !force) return undefined;
     if (after && after !== 'deleted') return after;
 

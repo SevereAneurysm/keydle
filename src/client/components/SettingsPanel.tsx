@@ -67,8 +67,7 @@ export const SettingsPanel = ({
         <span className="muted text-sm">score multiplier, up to 2.0x</span>
       </div>
       <p className="muted text-sm mb-2">
-        Turn aids off to earn more. Each aid only shows while the melody plays,
-        never while you play it back.
+        Turn aids off to earn more. 
       </p>
       {locked && (
         <p
@@ -104,8 +103,6 @@ export const SettingsPanel = ({
           <div className="font-semibold">Guide note</div>
           <div className="muted text-sm">
             With all three aids off, the first note is marked on the keyboard.
-            Turning it off is a perfect-pitch challenge and doesn’t change your
-            score.
           </div>
         </div>
         <button
@@ -136,8 +133,7 @@ export const SettingsPanel = ({
           </div>
         </div>
         <div className="muted text-sm">
-          Note names printed on the keys. Auto shows them with highlights or
-          note names on. No effect on score.
+          Auto shows them with highlights or note names on. No effect on score.
         </div>
       </div>
     </Sheet>

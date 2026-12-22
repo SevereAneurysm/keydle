@@ -35,6 +35,8 @@ import { keyName, spellerFor } from '../lib/spelling';
 
 type DailyProps = {
   puzzle: number;
+  /** What this community calls the puzzle ("Keydle #number"). */
+  number: number;
   today: number;
   todayUrl: string | null;
   loggedIn: boolean;
@@ -349,6 +351,7 @@ export const Daily = (props: DailyProps) => {
           <div className="w-full">
             <CommentComposer
               result={r}
+              number={props.number}
               onPosted={() =>
                 setDaily({ ...daily, result: { ...r, commented: true } })
               }
@@ -364,7 +367,8 @@ export const Daily = (props: DailyProps) => {
       <Centered>
         <p className="display text-2xl mb-1">This puzzle has ended</p>
         <p className="muted mb-4">
-          You didn’t play Keydle #{puzzle}. You can still hear how it went.
+          You didn’t play Keydle #{props.number}. You can still hear how it
+          went.
         </p>
         <button
           type="button"
@@ -383,7 +387,7 @@ export const Daily = (props: DailyProps) => {
     <>
       <div className="flex-1 overflow-y-auto px-4 pt-3 pb-4 flex flex-col items-center">
         <header className="w-full flex items-baseline justify-between mb-4">
-          <h1 className="display text-2xl">Keydle #{puzzle}</h1>
+          <h1 className="display text-2xl">Keydle #{props.number}</h1>
           <span className="muted text-sm">{puzzleDateLabel(puzzle)}</span>
         </header>
         <div className="w-full max-w-md flex-1 flex flex-col items-center justify-center">
