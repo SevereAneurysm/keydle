@@ -40,8 +40,18 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-daily"
+      },
+      {
+        "label": "Restart at Keydle #1",
+        "description": "Makes today's puzzle Keydle #1 (asks first)",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/restart-numbering"
       }
     ]
+  },
+  "forms": {
+    "restartNumbering": "/internal/form/restart-numbering"
   },
   "triggers": {
     "onAppInstall": "/internal/triggers/on-app-install",

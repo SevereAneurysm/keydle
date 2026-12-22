@@ -206,6 +206,7 @@ export const App = () => {
       <main className="flex-1 min-h-0 flex flex-col" hidden={tab !== 'daily'}>
         <Daily
           puzzle={init.puzzle}
+          number={init.number}
           today={init.today}
           todayUrl={init.todayUrl}
           loggedIn={init.loggedIn}
