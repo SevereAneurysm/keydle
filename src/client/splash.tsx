@@ -95,13 +95,14 @@ export const Splash = () => {
   }
 
   const puzzle = data?.puzzle;
+  const number = data?.number;
 
   return (
     <div className="h-full flex flex-col items-center justify-center gap-3 px-4 text-center">
       <div className="flex items-baseline gap-2">
         <h1 className="display text-4xl">Keydle</h1>
-        {puzzle !== undefined && (
-          <span className="display text-xl muted">#{puzzle}</span>
+        {number !== undefined && (
+          <span className="display text-xl muted">#{number}</span>
         )}
       </div>
       <MiniKeys />

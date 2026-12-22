@@ -340,7 +340,9 @@ export const commentOnResult = async (
   userId: string,
   puzzle: number,
   textInput: unknown,
-  post: (text: string) => Promise<{ permalink?: string | undefined }>
+  post: (text: string) => Promise<{ permalink?: string | undefined }>,
+  /** What this community calls the puzzle (defaults to the internal number). */
+  number: number = puzzle
 ): Promise<Outcome<{ url: string | null }>> => {
   const key = keys.result(puzzle, userId);
   const result = await readJson(kv, key, isResult);
@@ -366,6 +368,7 @@ export const commentOnResult = async (
     comment = await post(
       buildComment(text, {
         ...result,
+        puzzle: number,
         settings: cleanSettings(result.settings),
       })
     );

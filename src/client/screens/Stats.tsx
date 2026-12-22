@@ -69,7 +69,7 @@ export const Stats = ({
       {board === 'today' && data && (
         <p className="muted text-sm mb-1">
           {data.players === 1 ? '1 player' : `${data.players} players`} on
-          Keydle #{data.puzzle} so far.
+          Keydle #{data.number} so far.
         </p>
       )}
       {error && <p style={{ color: 'var(--red)' }}>{error}</p>}

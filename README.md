@@ -69,6 +69,7 @@ You can click the keys, or use your keyboard: `A S D F G H J K L ;` for the whit
 ## For moderators
 
 - Installing Keydle posts today's puzzle straight away. After that, a new post appears automatically every day at 00:00 UTC.
+- Each community counts its own puzzles, starting at **Keydle #1** on the day Keydle is installed. To start again from #1 (say, on launch day), use **Restart at Keydle #1** in the subreddit menu. It asks first, and players keep their stats.
 - To post today's puzzle by hand (or jump to it), use **Post today's Keydle** in the subreddit menu.
 - If you delete a daily post, Keydle won't repost that day's puzzle automatically. Use the menu item if you want it back.
 - Result comments are ordinary Reddit comments, so your usual moderation tools, AutoModerator and reports all apply.
