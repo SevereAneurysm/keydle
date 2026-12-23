@@ -57,7 +57,7 @@ With your own words, it's a comment on the post. Without any, it's a reply to th
 
 ## Zen mode
 
-Zen is endless practice. Each short phrase (3 to 6 notes) plays once, then after a bar of silence you play it back. A phrase under 60% accuracy costs one of your three lives. Zen only counts toward your best Zen run, not your lifetime points. It's closed while you're partway through a daily puzzle.
+Zen is endless practice. Each short phrase (3 to 6 notes) plays once, then after a bar of silence you play it back. A phrase under 60% accuracy costs one of your three lives. Zen only counts toward your best Zen run, not your lifetime points.
 
 ## Stats and leaderboards
 

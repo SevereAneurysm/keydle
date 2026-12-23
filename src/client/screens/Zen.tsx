@@ -33,9 +33,6 @@ type ZenProps = {
   /** Hidden screens stay mounted (so a run survives a tab switch) but ignore key presses. */
   visible: boolean;
   loggedIn: boolean;
-  /** A daily is under way: Zen waits, so its keyboard can't be used to work out the tune. */
-  dailyUnderWay: boolean;
-  goDaily: () => void;
   settings: Settings;
   bestSoFar: number;
   onBest: (best: number) => void;
@@ -48,8 +45,6 @@ const SILENT_BEATS = 4;
 export const Zen = ({
   visible,
   loggedIn,
-  dailyUnderWay,
-  goDaily,
   settings,
   bestSoFar,
   onBest,
@@ -189,19 +184,6 @@ export const Zen = ({
       <div className="text-center">
         <p className="display text-2xl mb-2">Log in to play</p>
         <p className="muted">Zen keeps your best run on your Reddit account.</p>
-      </div>
-    );
-  } else if (dailyUnderWay) {
-    body = (
-      <div className="flex flex-col items-center text-center">
-        <p className="display text-2xl mb-2">Finish your Keydle first</p>
-        <p className="muted mb-4">
-          Zen opens again once you’ve played it, so its piano can’t give the
-          melody away.
-        </p>
-        <button type="button" className="btn btn-primary" onClick={goDaily}>
-          Back to your Keydle
-        </button>
       </div>
     );
   } else if (phase === 'intro') {
@@ -364,7 +346,7 @@ export const Zen = ({
         }
         speller={speller}
         guide={guide}
-        enabled={keyboardEnabled && visible && !dailyUnderWay}
+        enabled={keyboardEnabled && visible}
         onPress={onPress}
       />
     </>
