@@ -13,6 +13,7 @@ import {
 import { zenMelody, type Melody } from '../../shared/melody.ts';
 import { puzzleNumber } from '../../shared/daily.ts';
 import {
+  COMMENT_FAILED_MESSAGE,
   commentOnResult,
   dailyState,
   listenDaily,
@@ -465,12 +466,21 @@ void test('comment: a double tap posts one comment', async () => {
 void test('comment: if Reddit fails, the player can try again', async () => {
   const kv = createFakeKv();
   await finish(kv);
-  await assert.rejects(
-    commentOnResult(kv, USER, TODAY, 'a', async () => {
-      throw new Error('reddit down');
-    })
-  );
+  const failed = await commentOnResult(kv, USER, TODAY, 'a', async () => {
+    throw new Error('reddit down');
+  });
+  assert.deepEqual(failed, {
+    ok: false,
+    status: 502,
+    message: COMMENT_FAILED_MESSAGE,
+  });
+  const commented = async () => {
+    const state = await dailyState(kv, TODAY, TODAY, USER);
+    return state.status === 'done' ? state.result.commented : undefined;
+  };
+  assert.equal(await commented(), false);
   value(await commentOnResult(kv, USER, TODAY, 'a', async () => ({})));
+  assert.equal(await commented(), true);
 });
 
 void test('comment: marking a result commented keeps its original expiry', async () => {
