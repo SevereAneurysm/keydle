@@ -66,7 +66,7 @@ for (const style of ['remaining', 'timestamp'] as const) {
 
     const resultKey = keys.result(TODAY, USER);
     const before = kv.expiresAt(resultKey);
-    value(await commentOnResult(kv, USER, TODAY, 'Whew', async () => ({})));
+    value(await commentOnResult(kv, USER, TODAY, 12, 'Whew', async () => ({})));
     later();
 
     // The result is still there (so the daily can't be played again) and kept its 30 days.

@@ -120,7 +120,7 @@ void test('cleanSettings fixes bad input', () => {
 
 void test('results comment keeps the free text and adds the small line', () => {
   const comment = buildComment('  Whew, that was tricky!  ', {
-    puzzle: 12,
+    number: 12,
     points: 1914,
     accuracy: 0.9375,
     multiplier: 2,

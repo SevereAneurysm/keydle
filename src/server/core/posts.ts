@@ -1,12 +1,15 @@
-// Daily posts: one post per puzzle, made by the app account.
+// Daily posts: one post per puzzle in each subreddit, made by the app account.
+// Everything here uses the subreddit's own Redis, because each subreddit has its own posts.
 
 import {
   displayNumber,
   puzzleDateLabel,
+  puzzleName,
   puzzleNumber,
+  type Launch,
 } from '../../shared/daily.ts';
 import type { Kv } from './kv.ts';
-import { getFirstPuzzle, keys, PUZZLE_DATA_TTL } from './store.ts';
+import { keys, PUZZLE_DATA_TTL } from './store.ts';
 
 /** Marks a day whose post a moderator deleted, so the hourly check doesn't recreate it. */
 const DELETED = 'deleted';
@@ -14,8 +17,10 @@ const DELETED = 'deleted';
 export type DailyPost = { postId: string; url: string; created: boolean };
 
 export type PostDeps = {
+  /** This subreddit's own Redis. */
   kv: Kv;
   subredditName: string;
+  launch: Launch;
   /** Makes the Reddit post. Only called when there is no post for the day yet. */
   submitPost: (post: {
     puzzle: number;
@@ -39,14 +44,11 @@ const urlFor = async (
  * Makes sure the puzzle has a post. Safe to call any number of times, from any number
  * of places at once (hourly scheduler, install/upgrade triggers, moderator menu).
  * With `force`, a post is made even if a moderator deleted the earlier one.
- * With `replace`, a new post is made even if one exists (used when restarting at #1,
- * because the old post's title has the old number). The old post still works.
  */
 export const ensureDailyPost = async (
   deps: PostDeps,
   puzzle: number = puzzleNumber(),
-  force = false,
-  replace = false
+  force = false
 ): Promise<DailyPost | undefined> => {
   const { kv, subredditName } = deps;
   const existingPost = async (): Promise<DailyPost | 'deleted' | undefined> => {
@@ -60,7 +62,7 @@ export const ensureDailyPost = async (
     };
   };
 
-  const before = replace ? undefined : await existingPost();
+  const before = await existingPost();
   if (before === 'deleted' && !force) return undefined;
   if (before && before !== 'deleted') return before;
 
@@ -72,18 +74,15 @@ export const ensureDailyPost = async (
 
   try {
     // Another caller may have made the post between our first check and our claim.
-    const after = replace ? undefined : await existingPost();
+    const after = await existingPost();
     if (after === 'deleted' && !force) return undefined;
     if (after && after !== 'deleted') return after;
 
-    const number = displayNumber(
-      puzzle,
-      await getFirstPuzzle(kv, puzzleNumber())
-    );
+    const name = puzzleName(displayNumber(puzzle, deps.launch));
     const post = await deps.submitPost({
       puzzle,
-      title: `Keydle #${number}: ${puzzleDateLabel(puzzle)}`,
-      text: `Keydle #${number}. Listen to a short melody, then play it back from memory. Open this post in the Reddit app or on new Reddit to play.`,
+      title: `${name}: ${puzzleDateLabel(puzzle)}`,
+      text: `${name}. Listen to a short melody, then play it back from memory. Open this post in the Reddit app or on new Reddit to play.`,
     });
     const url = `https://www.reddit.com${post.permalink}`;
     const expiration = expiresIn(PUZZLE_DATA_TTL);

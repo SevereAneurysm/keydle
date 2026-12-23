@@ -40,18 +40,18 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-daily"
-      },
-      {
-        "label": "Restart at Keydle #1",
-        "description": "Makes today's puzzle Keydle #1 (asks first)",
-        "location": "subreddit",
-        "forUserType": "moderator",
-        "endpoint": "/internal/menu/restart-numbering"
       }
     ]
   },
-  "forms": {
-    "restartNumbering": "/internal/form/restart-numbering"
+  "settings": {
+    "global": {
+      "launchDate": {
+        "type": "string",
+        "label": "Launch date",
+        "helpText": "The day of Keydle #1 in UTC, like 2027-01-05. Until then Keydle is a preview and scores don't count. Don't change it after launch.",
+        "placeholder": "2027-01-05"
+      }
+    }
   },
   "triggers": {
     "onAppInstall": "/internal/triggers/on-app-install",

@@ -1,5 +1,10 @@
 // Everything Keydle keeps in Redis, in one place.
 //
+// There are two kinds of store:
+// - Shared by every subreddit (`redis.global`): the salt, players, attempts, results and
+//   leaderboards. See launch.ts for how data from before launch is kept apart.
+// - Kept by each subreddit (`redis`): its daily posts, in the keys marked "local" below.
+//
 // What is stored:
 // - per user (by Reddit user ID): lifetime points, games played, streaks, best Zen score, settings
 // - per puzzle: each player's attempt and result, and that day's leaderboard (deleted after 30 days)
@@ -23,15 +28,18 @@ export const PUZZLE_DATA_TTL = 30 * DAY_SECONDS;
 // Per-puzzle keys all start with `day:` and every one of them expires (see the TTL test).
 export const keys = {
   salt: () => 'salt',
-  firstPuzzle: () => 'first-puzzle',
   user: (userId: string) => `user:${userId}`,
   attempt: (puzzle: number, userId: string) =>
     `day:${puzzle}:attempt:${userId}`,
   result: (puzzle: number, userId: string) => `day:${puzzle}:result:${userId}`,
   dayScores: (puzzle: number) => `day:${puzzle}:scores`,
+  /** Local. */
   dayPost: (puzzle: number) => `day:${puzzle}:post`,
+  /** Local. */
   dayPostLock: (puzzle: number) => `day:${puzzle}:post-lock`,
+  /** Local. */
   postPuzzle: (postId: string) => `post:${postId}`,
+  /** Local. */
   postUrl: (postId: string) => `post:${postId}:url`,
   lifetime: () => 'lb:lifetime',
   zenBoard: () => 'lb:zen',
@@ -44,39 +52,15 @@ export const keys = {
 const expiresIn = (seconds: number): Date =>
   new Date(Date.now() + seconds * 1000);
 
-/** A random secret made once per install, so melodies can't be worked out from the public code. */
+/**
+ * A random secret made once and shared by every subreddit, so they all get the same melody
+ * and nobody can work it out from the public code.
+ */
 export const getSalt = async (kv: Kv): Promise<string> => {
   const existing = await kv.get(keys.salt());
   if (existing) return existing;
   await kv.set(keys.salt(), randomUUID(), { nx: true });
   return (await kv.get(keys.salt())) ?? 'keydle';
-};
-
-// ---------- Numbering ----------
-
-/**
- * The puzzle this community calls Keydle #1: the day Keydle first ran there.
- * Only the number players see changes; everything is stored under the internal
- * puzzle number, so restarting at #1 never mixes up old and new data.
- * Moderators can restart at #1 with the "Restart at Keydle #1" menu item.
- */
-export const getFirstPuzzle = async (
-  kv: Kv,
-  today: number
-): Promise<number> => {
-  const read = async () => {
-    const n = Number.parseInt((await kv.get(keys.firstPuzzle())) ?? '', 10);
-    return Number.isInteger(n) ? n : undefined;
-  };
-  const stored = await read();
-  if (stored !== undefined) return stored;
-  await kv.set(keys.firstPuzzle(), String(today), { nx: true });
-  return (await read()) ?? today;
-};
-
-/** Makes `puzzle` this community's Keydle #1. */
-export const setFirstPuzzle = async (kv: Kv, puzzle: number): Promise<void> => {
-  await kv.set(keys.firstPuzzle(), String(puzzle));
 };
 
 // ---------- Users ----------

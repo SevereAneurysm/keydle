@@ -62,6 +62,13 @@ export const createFakeKv = (options: FakeKvOptions = {}): FakeKv => {
       const entry = live(key);
       return entry?.kind === 'string' ? entry.value : undefined;
     },
+    async mGet(keys) {
+      await tick();
+      return keys.map((key) => {
+        const entry = live(key);
+        return entry?.kind === 'string' ? entry.value : null;
+      });
+    },
     async set(key, value, options) {
       await tick();
       if (options?.nx && live(key)) return '';

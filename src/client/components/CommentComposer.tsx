@@ -6,8 +6,8 @@ import { errorText, request, toast } from '../lib/api';
 
 type CommentComposerProps = {
   result: DailyResult;
-  /** What this community calls the puzzle. */
-  number: number;
+  /** The number players see, or null before launch. */
+  number: number | null;
   onPosted: () => void;
   /** Lets the screen make room (it hides the piano while you type). */
   onOpenChange: (open: boolean) => void;
@@ -123,7 +123,7 @@ export const CommentComposer = ({
         className="text-xs leading-relaxed break-words"
         style={{ color: 'var(--ivory-dim)' }}
       >
-        {resultLine({ ...result, puzzle: number })}
+        {resultLine({ ...result, number })}
       </p>
       {error && (
         <p className="text-sm mt-2" style={{ color: 'var(--red)' }}>

@@ -5,6 +5,7 @@
 
 export type Kv = {
   get(key: string): Promise<string | undefined>;
+  mGet(keys: string[]): Promise<(string | null)[]>;
   set(
     key: string,
     value: string,
@@ -35,4 +36,28 @@ export type Kv = {
     stop: number,
     options?: { by: 'rank' | 'score'; reverse?: boolean }
   ): Promise<{ member: string; score: number }[]>;
+};
+
+/** The same store with every key moved under `prefix`, so two sets of data can't mix. */
+export const withPrefix = (kv: Kv, prefix: string): Kv => {
+  const at = (key: string) => prefix + key;
+  return {
+    get: (key) => kv.get(at(key)),
+    mGet: (keys) => kv.mGet(keys.map(at)),
+    set: (key, value, options) => kv.set(at(key), value, options),
+    del: (...keys) => kv.del(...keys.map(at)),
+    incrBy: (key, value) => kv.incrBy(at(key), value),
+    expire: (key, seconds) => kv.expire(at(key), seconds),
+    expireTime: (key) => kv.expireTime(at(key)),
+    hGet: (key, field) => kv.hGet(at(key), field),
+    hGetAll: (key) => kv.hGetAll(at(key)),
+    hSet: (key, fieldValues) => kv.hSet(at(key), fieldValues),
+    hIncrBy: (key, field, value) => kv.hIncrBy(at(key), field, value),
+    zAdd: (key, ...members) => kv.zAdd(at(key), ...members),
+    zRem: (key, members) => kv.zRem(at(key), members),
+    zScore: (key, member) => kv.zScore(at(key), member),
+    zCard: (key) => kv.zCard(at(key)),
+    zRange: (key, start, stop, options) =>
+      kv.zRange(at(key), start, stop, options),
+  };
 };

@@ -1,13 +1,31 @@
-// Wires Keydle's post logic to the real Devvit clients.
+// Wires Keydle's server logic to the real Devvit clients.
 
-import { context, reddit, redis } from '@devvit/web/server';
+import { context, reddit, redis, settings } from '@devvit/web/server';
 import { isT2 } from '@devvit/web/shared';
+import { parseLaunchDate, type Launch } from '../../shared/daily.ts';
+import { storesFrom } from './launch.ts';
 import type { PostDeps } from './posts.ts';
 import type { AccountCheck } from './store.ts';
 
-export const postDeps = (): PostDeps => ({
+/** Players and scores, shared by every subreddit Keydle runs in. */
+export const stores = storesFrom(redis.global);
+
+/** Launch day, from the app's `launchDate` setting (`npx devvit settings set launchDate`). */
+export const getLaunch = async (): Promise<Launch> => {
+  const text = await settings.get<string>('launchDate');
+  if (!text) return undefined;
+  const launch = parseLaunchDate(text);
+  if (launch === undefined)
+    console.error(
+      `launchDate "${text}" isn't a date like 2027-01-05, so Keydle stays in preview`
+    );
+  return launch;
+};
+
+export const postDeps = async (): Promise<PostDeps> => ({
   kv: redis,
   subredditName: context.subredditName,
+  launch: await getLaunch(),
   submitPost: async ({ puzzle, title, text }) => {
     const post = await reddit.submitCustomPost({
       subredditName: context.subredditName,
