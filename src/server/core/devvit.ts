@@ -7,8 +7,12 @@ import { storesFrom } from './launch.ts';
 import { ensureScoreThread, type PostDeps } from './posts.ts';
 import type { AccountCheck } from './store.ts';
 
-/** Players and scores, shared by every subreddit Keydle runs in. */
-export const stores = storesFrom(redis.global);
+/**
+ * Players and scores, kept by each subreddit.
+ * Don't use `redis.global` here: Reddit refuses it ("global redis is not supported on this app")
+ * unless it has approved the app for it. Reddit's test kit doesn't show this.
+ */
+export const stores = storesFrom(redis);
 
 /** Launch day, from the app's `launchDate` setting (`npx devvit settings set launchDate`). */
 export const getLaunch = async (): Promise<Launch> => {
@@ -21,6 +25,13 @@ export const getLaunch = async (): Promise<Launch> => {
     );
   return launch;
 };
+
+/**
+ * The secret every subreddit makes its melodies from, so they all get the same one.
+ * App settings are shared by every install (`npx devvit settings set melodySecret`).
+ */
+export const getMelodySecret = async (): Promise<string | undefined> =>
+  (await settings.get<string>('melodySecret'))?.trim() || undefined;
 
 const getPost = async (postId: string) => {
   if (!isT3(postId)) throw new Error(`Not a post ID: ${postId}`);
@@ -63,24 +74,35 @@ export const commentAsPlayer = async (
   return reddit.submitComment({ id, text, runAs: 'USER' });
 };
 
-export const postDeps = async (): Promise<PostDeps> => ({
-  kv: redis,
-  subredditName: context.subredditName,
-  launch: await getLaunch(),
-  startScoreThread,
-  // On unless a moderator turned it off in the app's settings for their subreddit.
-  ...((await settings.get<boolean>('pinDaily')) === false ? {} : { pins }),
-  submitPost: async ({ puzzle, title, text }) => {
-    const post = await reddit.submitCustomPost({
-      subredditName: context.subredditName,
-      title,
-      entry: 'default',
-      postData: { puzzle },
-      textFallback: { text },
-    });
-    return { id: post.id, permalink: post.permalink };
-  },
-});
+export const postDeps = async (): Promise<PostDeps> => {
+  const [launch, secret, pinDaily] = await Promise.all([
+    getLaunch(),
+    getMelodySecret(),
+    settings.get<boolean>('pinDaily'),
+  ]);
+  if (launch !== undefined && !secret)
+    console.warn(
+      'melodySecret isn’t set, so each subreddit gets a different melody'
+    );
+  return {
+    kv: redis,
+    subredditName: context.subredditName,
+    launch,
+    startScoreThread,
+    // On unless a moderator turned it off in the app's settings for their subreddit.
+    ...(pinDaily === false ? {} : { pins }),
+    submitPost: async ({ puzzle, title, text }) => {
+      const post = await reddit.submitCustomPost({
+        subredditName: context.subredditName,
+        title,
+        entry: 'default',
+        postData: { puzzle },
+        textFallback: { text },
+      });
+      return { id: post.id, permalink: post.permalink };
+    },
+  };
+};
 
 /** Asks Reddit whether an account still exists. A failed call is 'unknown', never 'gone'. */
 export const checkAccount = async (userId: string): Promise<AccountCheck> => {

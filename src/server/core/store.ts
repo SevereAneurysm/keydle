@@ -1,13 +1,12 @@
 // Everything Keydle keeps in Redis, in one place.
 //
-// There are two kinds of store:
-// - Shared by every subreddit (`redis.global`): the salt, players, attempts, results and
-//   leaderboards. See launch.ts for how data from before launch is kept apart.
-// - Kept by each subreddit (`redis`): its daily posts, in the keys marked "local" below.
+// Each subreddit has its own Redis, so its players, attempts, results and leaderboards are its own.
+// The melody is the same everywhere (see `adoptMelodySecret`), and so is its number (see launch.ts,
+// which also keeps data from before launch apart).
 //
 // What is stored:
 // - per user (by Reddit user ID): lifetime points, games played, streaks, best Zen score, settings,
-//   and which subreddits they joined with Keydle's Join button
+//   and whether they joined the subreddit with Keydle's Join button
 // - per puzzle: each player's attempt and result, and that day's leaderboard (deleted after 30 days)
 // - leaderboards of user IDs (usernames are looked up live from Reddit and cached for a day)
 // - a Zen run in progress (deleted after a day)
@@ -34,17 +33,13 @@ export const keys = {
     `day:${puzzle}:attempt:${userId}`,
   result: (puzzle: number, userId: string) => `day:${puzzle}:result:${userId}`,
   dayScores: (puzzle: number) => `day:${puzzle}:scores`,
-  /** Local. */
   dayPost: (puzzle: number) => `day:${puzzle}:post`,
-  /** Local. */
   dayPostLock: (puzzle: number) => `day:${puzzle}:post-lock`,
-  /** Local. */
   postPuzzle: (postId: string) => `post:${postId}`,
-  /** Local. */
   postUrl: (postId: string) => `post:${postId}:url`,
-  /** Local. The pinned comment on a post that score-only comments reply to. */
+  /** The pinned comment on a post that score-only comments reply to. */
   scoreThread: (postId: string) => `post:${postId}:scores`,
-  /** Local. The daily post Keydle pinned last. */
+  /** The daily post Keydle pinned last. */
   pinned: () => 'pinned',
   lifetime: () => 'lb:lifetime',
   zenBoard: () => 'lb:zen',
@@ -58,8 +53,20 @@ const expiresIn = (seconds: number): Date =>
   new Date(Date.now() + seconds * 1000);
 
 /**
- * A random secret made once and shared by every subreddit, so they all get the same melody
- * and nobody can work it out from the public code.
+ * Makes this store use the app-wide melody secret. Every subreddit gets the same one, so they all
+ * get the same melody. Without a secret, the store keeps what it has (see `getSalt`).
+ */
+export const adoptMelodySecret = async (
+  kv: Kv,
+  secret: string | undefined
+): Promise<void> => {
+  if (secret && (await kv.get(keys.salt())) !== secret)
+    await kv.set(keys.salt(), secret);
+};
+
+/**
+ * What melodies are made from, so they can't be worked out from the public code:
+ * the app-wide melody secret, or a random one made for this subreddit if that isn't set.
  */
 export const getSalt = async (kv: Kv): Promise<string> => {
   const existing = await kv.get(keys.salt());
