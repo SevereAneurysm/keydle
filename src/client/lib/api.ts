@@ -1,4 +1,15 @@
 import { showToast } from '@devvit/web/client';
+import { isRetryableStatus } from '../../shared/retry';
+
+/** A request the server answered with an error status. */
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 
 /** Calls the Keydle server. Throws an Error with a readable message on failure. */
 export const request = async <T>(path: string, body?: unknown): Promise<T> => {
@@ -13,7 +24,7 @@ export const request = async <T>(path: string, body?: unknown): Promise<T> => {
       data && typeof data.message === 'string'
         ? data.message
         : `Something went wrong (${response.status}).`;
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
   return data;
 };
@@ -26,6 +37,10 @@ export const toast = (text: string): void => {
     console.info(text);
   }
 };
+
+/** Whether a failed `request` may work if sent again (network error, 409 or 5xx). */
+export const isRetryable = (error: unknown): boolean =>
+  isRetryableStatus(error instanceof ApiError ? error.status : undefined);
 
 export const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : 'Something went wrong.';

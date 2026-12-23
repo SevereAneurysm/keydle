@@ -29,7 +29,8 @@ import { Staff } from '../components/Staff';
 import { NoteNames, SettingsLine, Slots } from '../components/bits';
 import { CommentComposer } from '../components/CommentComposer';
 import { usePlayback } from '../hooks/usePlayback';
-import { errorText, request } from '../lib/api';
+import { errorText, isRetryable, request } from '../lib/api';
+import { withRetry } from '../../shared/retry';
 import { playKey, unlockAudio } from '../lib/audio';
 import { keyName, spellerFor } from '../lib/spelling';
 
@@ -143,9 +144,11 @@ export const Daily = (props: DailyProps) => {
   const submit = (notes: number[]) =>
     run(async () => {
       await pressQueue.current;
-      const res = await request<SubmitResponse>('/api/daily/submit', {
-        played: notes,
-      });
+      // The server hands back the first result on a repeat submit, so retrying is safe.
+      const res = await withRetry(
+        () => request<SubmitResponse>('/api/daily/submit', { played: notes }),
+        isRetryable
+      );
       setDaily(res.daily);
       props.setStats(res.stats);
     });
@@ -299,6 +302,15 @@ export const Daily = (props: DailyProps) => {
         </p>
         <Slots count={noteCount} filled={played.length} />
         {busy && <p className="muted text-sm mt-3">Marking…</p>}
+        {!busy && error && played.length === noteCount && (
+          <button
+            type="button"
+            className="btn btn-primary mt-4"
+            onClick={() => void submit(played)}
+          >
+            Try again
+          </button>
+        )}
       </Centered>
     );
   } else if (daily.status === 'done') {
