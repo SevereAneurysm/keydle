@@ -10,12 +10,7 @@ import {
 } from '../../shared/game';
 import { zenMelody, type Melody } from '../../shared/melody';
 import { Keyboard } from '../components/Keyboard';
-import {
-  Lives,
-  SettingsLine,
-  Slots,
-  SoundReminder,
-} from '../components/bits';
+import { Lives, SettingsLine, Slots, SoundReminder } from '../components/bits';
 import { usePlayback } from '../hooks/usePlayback';
 import { errorText, isRetryable, request } from '../lib/api';
 import { withRetry } from '../../shared/retry';

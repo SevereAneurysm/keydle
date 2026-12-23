@@ -6,7 +6,8 @@
 // - Kept by each subreddit (`redis`): its daily posts, in the keys marked "local" below.
 //
 // What is stored:
-// - per user (by Reddit user ID): lifetime points, games played, streaks, best Zen score, settings
+// - per user (by Reddit user ID): lifetime points, games played, streaks, best Zen score, settings,
+//   and which subreddits they joined with Keydle's Join button
 // - per puzzle: each player's attempt and result, and that day's leaderboard (deleted after 30 days)
 // - leaderboards of user IDs (usernames are looked up live from Reddit and cached for a day)
 // - a Zen run in progress (deleted after a day)
@@ -41,6 +42,10 @@ export const keys = {
   postPuzzle: (postId: string) => `post:${postId}`,
   /** Local. */
   postUrl: (postId: string) => `post:${postId}:url`,
+  /** Local. The pinned comment on a post that score-only comments reply to. */
+  scoreThread: (postId: string) => `post:${postId}:scores`,
+  /** Local. The daily post Keydle pinned last. */
+  pinned: () => 'pinned',
   lifetime: () => 'lb:lifetime',
   zenBoard: () => 'lb:zen',
   zenRun: (userId: string) => `zen:${userId}`,
@@ -119,6 +124,25 @@ export const saveSettings = async (
   await kv.hSet(keys.user(userId), { settings: JSON.stringify(settings) });
   await noteUser(kv, userId);
 };
+
+const joinedField = (subredditId: string) => `joined:${subredditId}`;
+
+/** Remembers that the player joined this subreddit from Keydle, so it stops offering. */
+export const saveJoined = async (
+  kv: Kv,
+  userId: string,
+  subredditId: string
+): Promise<void> => {
+  await kv.hSet(keys.user(userId), { [joinedField(subredditId)]: '1' });
+  await noteUser(kv, userId);
+};
+
+export const hasJoined = async (
+  kv: Kv,
+  userId: string,
+  subredditId: string
+): Promise<boolean> =>
+  (await kv.hGet(keys.user(userId), joinedField(subredditId))) !== undefined;
 
 /** Records a finished daily: lifetime points, streak, and leaderboards. */
 export const recordDaily = async (

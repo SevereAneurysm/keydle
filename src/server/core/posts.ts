@@ -3,6 +3,7 @@
 
 import {
   displayNumber,
+  puzzleDate,
   puzzleDateLabel,
   puzzleName,
   puzzleNumber,
@@ -27,6 +28,22 @@ export type PostDeps = {
     title: string;
     text: string;
   }) => Promise<{ id: string; permalink: string }>;
+  /** Pins and unpins posts. Left out when the subreddit has turned pinning off. */
+  pins?: {
+    pin: (postId: string, until: Date) => Promise<void>;
+    unpin: (postId: string) => Promise<void>;
+  };
+  /** Makes the pinned comment that score-only comments reply to. Returns its ID. */
+  startScoreThread: (postId: string) => Promise<string>;
+};
+
+/** Runs something that's nice to have. If it fails, that's logged and the daily post stays up. */
+const extra = async (what: string, task: () => Promise<unknown>) => {
+  try {
+    await task();
+  } catch (error) {
+    console.error(`${what} failed`, error);
+  }
 };
 
 const expiresIn = (seconds: number): Date =>
@@ -90,7 +107,57 @@ export const ensureDailyPost = async (
     await kv.set(keys.postUrl(post.id), url, { expiration });
     // Kept without expiry: old posts must keep showing their own puzzle.
     await kv.set(keys.postPuzzle(post.id), String(puzzle));
+    await extra('Starting the scores comment', () =>
+      ensureScoreThread(kv, post.id, deps.startScoreThread)
+    );
+    await pinDaily(deps, post.id, puzzle);
     return { postId: post.id, url, created: true };
+  } finally {
+    await kv.del(lockKey);
+  }
+};
+
+/** Pins today's post in place of the last one Keydle pinned. Other pinned posts are left alone. */
+const pinDaily = async (
+  { kv, pins }: PostDeps,
+  postId: string,
+  puzzle: number
+): Promise<void> => {
+  if (!pins) return;
+  const previous = await kv.get(keys.pinned());
+  if (previous)
+    await extra('Unpinning the last daily post', () => pins.unpin(previous));
+  await extra('Pinning the daily post', async () => {
+    // Tomorrow's post takes over. If it never comes, the pin ends by itself a day later.
+    await pins.pin(postId, puzzleDate(puzzle + 2));
+    await kv.set(keys.pinned(), postId);
+  });
+};
+
+/**
+ * The pinned comment on a post that score-only comments reply to, made if it's missing.
+ * Reddit rejects games that post bare scores as top-level comments.
+ */
+export const ensureScoreThread = async (
+  kv: Kv,
+  postId: string,
+  create: PostDeps['startScoreThread']
+): Promise<string> => {
+  const key = keys.scoreThread(postId);
+  const existing = await kv.get(key);
+  if (existing) return existing;
+
+  // Two players sharing at once must not make two pinned comments.
+  const lockKey = `${key}:lock`;
+  const claim = await kv.incrBy(lockKey, 1);
+  await kv.expire(lockKey, 60);
+  if (claim !== 1) throw new Error('The scores comment is still being made');
+  try {
+    const madeMeanwhile = await kv.get(key);
+    if (madeMeanwhile) return madeMeanwhile;
+    const commentId = await create(postId);
+    await kv.set(key, commentId, { expiration: expiresIn(PUZZLE_DATA_TTL) });
+    return commentId;
   } finally {
     await kv.del(lockKey);
   }
@@ -144,5 +211,10 @@ export const forgetPost = async (kv: Kv, postId: string): Promise<void> => {
       expiration: expiresIn(PUZZLE_DATA_TTL),
     });
   }
-  await kv.del(keys.postPuzzle(postId), keys.postUrl(postId));
+  if ((await kv.get(keys.pinned())) === postId) await kv.del(keys.pinned());
+  await kv.del(
+    keys.postPuzzle(postId),
+    keys.postUrl(postId),
+    keys.scoreThread(postId)
+  );
 };

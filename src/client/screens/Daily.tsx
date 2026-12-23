@@ -39,6 +39,7 @@ import {
   SoundReminder,
 } from '../components/bits';
 import { CommentComposer } from '../components/CommentComposer';
+import { JoinButton } from '../components/JoinButton';
 import { usePlayback } from '../hooks/usePlayback';
 import { errorText, isRetryable, request } from '../lib/api';
 import { withRetry } from '../../shared/retry';
@@ -52,6 +53,9 @@ type DailyProps = {
   today: number;
   todayUrl: string | null;
   loggedIn: boolean;
+  subreddit: string;
+  joined: boolean;
+  onJoined: () => void;
   daily: DailyState;
   setDaily: (daily: DailyState) => void;
   settings: Settings;
@@ -400,6 +404,9 @@ export const Daily = (props: DailyProps) => {
               onOpenChange={onComposerOpen}
             />
           </div>
+        )}
+        {!props.joined && (
+          <JoinButton subreddit={props.subreddit} onJoined={props.onJoined} />
         )}
         <NextUp {...props} />
       </div>

@@ -149,7 +149,10 @@ export const CommentComposer = ({
         </button>
       </div>
       <p className="muted text-xs mt-2">
-        Posts a comment on this post from your Reddit account.
+        Posts from your Reddit account.{' '}
+        {text.trim() === ''
+          ? 'With no words added, it goes under the pinned scores comment.'
+          : 'With your words added, it’s a comment of its own on this post.'}
       </p>
     </div>
   );

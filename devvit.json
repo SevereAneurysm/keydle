@@ -5,7 +5,7 @@
     "redis": true,
     "reddit": {
       "scope": "user",
-      "asUser": ["SUBMIT_COMMENT"]
+      "asUser": ["SUBMIT_COMMENT", "SUBSCRIBE_TO_SUBREDDIT"]
     }
   },
   "post": {
@@ -50,6 +50,14 @@
         "label": "Launch date",
         "helpText": "The day of Keydle #1 in UTC, like 2027-01-05. Until then Keydle is a preview and scores don't count. Don't change it after launch.",
         "placeholder": "2027-01-05"
+      }
+    },
+    "subreddit": {
+      "pinDaily": {
+        "type": "boolean",
+        "label": "Pin the daily post",
+        "helpText": "Pins each new Keydle and unpins the one before it. Your other pinned posts are left alone.",
+        "defaultValue": true
       }
     }
   },

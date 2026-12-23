@@ -349,7 +349,11 @@ export const commentOnResult = async (
   /** The number players see, or null before launch. */
   number: number | null,
   textInput: unknown,
-  post: (text: string) => Promise<{ permalink?: string | undefined }>
+  /** `scoreOnly`: the player added no words, so it must go under the pinned scores comment. */
+  post: (
+    text: string,
+    scoreOnly: boolean
+  ) => Promise<{ permalink?: string | undefined }>
 ): Promise<Outcome<{ url: string | null }>> => {
   const key = keys.result(puzzle, userId);
   const result = await readJson(kv, key, isResult);
@@ -377,7 +381,8 @@ export const commentOnResult = async (
         ...result,
         number,
         settings: cleanSettings(result.settings),
-      })
+      }),
+      text.trim() === ''
     );
   } catch (error) {
     // Reddit refused (no comment permission, rate limit, locked post, outage).

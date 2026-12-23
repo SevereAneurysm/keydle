@@ -48,6 +48,10 @@ export type InitResponse = {
   /** Link to today's post, when this post is an older puzzle. */
   todayUrl: string | null;
   loggedIn: boolean;
+  /** The subreddit this post is in, without the r/. */
+  subreddit: string;
+  /** Whether the player has already joined it with Keydle's Join button. */
+  joined: boolean;
   settings: Settings;
   stats: UserStats;
   daily: DailyState;
@@ -65,6 +69,8 @@ export type CommentResponse = { url: string | null };
 
 export type SettingsRequest = { settings: Settings };
 export type SettingsResponse = { settings: Settings };
+
+export type JoinResponse = { joined: true };
 
 export type LeaderboardEntry = {
   rank: number;

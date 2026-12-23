@@ -7,6 +7,7 @@ import type {
   DailyStateResponse,
   ErrorResponse,
   InitResponse,
+  JoinResponse,
   LeaderboardEntry,
   LeaderboardResponse,
   ListenResponse,
@@ -18,7 +19,7 @@ import type {
 } from '../../shared/api.ts';
 import { cleanSettings, DEFAULT_SETTINGS } from '../../shared/game.ts';
 import { displayNumber, puzzleNumber } from '../../shared/daily.ts';
-import { getLaunch, stores } from '../core/devvit.ts';
+import { commentAsPlayer, getLaunch, stores } from '../core/devvit.ts';
 import type { Kv } from '../core/kv.ts';
 import { storeFor } from '../core/launch.ts';
 import {
@@ -40,7 +41,9 @@ import {
   forgetUser,
   getSettings,
   getStats,
+  hasJoined,
   keys,
+  saveJoined,
   saveSettings,
 } from '../core/store.ts';
 
@@ -122,7 +125,7 @@ const dailyCtx = async (): Promise<{ kv: Kv; ctx: DailyCtx } | undefined> => {
 api.get('/init', async (c) => {
   const userId = context.userId;
   const { puzzle, number, puzzleKv, today, kv } = await getNow();
-  const [settings, stats, daily, link] = await Promise.all([
+  const [settings, stats, daily, link, joined] = await Promise.all([
     userId ? getSettings(kv, userId) : Promise.resolve(DEFAULT_SETTINGS),
     userId
       ? getStats(kv, userId, today)
@@ -137,6 +140,7 @@ api.get('/init', async (c) => {
     puzzle === today
       ? Promise.resolve(null)
       : todayUrl(redis, context.subredditName, today),
+    userId ? hasJoined(kv, userId, context.subredditId) : false,
   ]);
   return c.json<InitResponse>({
     type: 'init',
@@ -145,6 +149,8 @@ api.get('/init', async (c) => {
     today,
     todayUrl: link,
     loggedIn: Boolean(userId),
+    subreddit: context.subredditName,
+    joined,
     settings,
     stats,
     daily,
@@ -242,9 +248,35 @@ api.post('/daily/comment', async (c) => {
     puzzle,
     number,
     body.text,
-    (text) => reddit.submitComment({ id: postId, text, runAs: 'USER' })
+    (text, scoreOnly) => commentAsPlayer(postId, text, scoreOnly)
   );
   return reply(c, outcome, (v): CommentResponse => v);
+});
+
+// ---------- Joining the subreddit ----------
+
+/**
+ * Joins this subreddit from the player's own account.
+ * Only called when the player presses "Join"; nothing in the game depends on it.
+ */
+api.post('/join', async (c) => {
+  const userId = context.userId;
+  if (!userId) return needLogin(c);
+  try {
+    await reddit.subscribeToCurrentSubreddit();
+  } catch (error) {
+    console.error('Joining the subreddit failed', error);
+    return c.json<ErrorResponse>(
+      {
+        status: 'error',
+        message: 'Reddit didn’t accept that. Try again in a moment.',
+      },
+      502
+    );
+  }
+  const { kv } = await getNow();
+  await saveJoined(kv, userId, context.subredditId);
+  return c.json<JoinResponse>({ joined: true });
 });
 
 // ---------- Leaderboards ----------

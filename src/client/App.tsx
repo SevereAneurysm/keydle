@@ -44,6 +44,7 @@ export const App = () => {
   const [stats, setStats] = useState<UserStats | null>(null);
   const [panel, setPanel] = useState<'settings' | 'help' | null>(null);
   const [zenActive, setZenActive] = useState(false);
+  const [joined, setJoined] = useState(false);
 
   useEffect(() => {
     request<InitResponse>('/api/init')
@@ -52,6 +53,7 @@ export const App = () => {
         setDaily(data.daily);
         setSettings(data.settings);
         setStats(data.stats);
+        setJoined(data.joined);
         if (data.stats.played === 0 && !seenHelp()) setPanel('help');
       })
       .catch((e: unknown) => setLoadError(errorText(e)));
@@ -210,6 +212,9 @@ export const App = () => {
           today={init.today}
           todayUrl={init.todayUrl}
           loggedIn={init.loggedIn}
+          subreddit={init.subreddit}
+          joined={joined}
+          onJoined={() => setJoined(true)}
           daily={daily}
           setDaily={setDaily}
           settings={settings}

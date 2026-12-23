@@ -72,6 +72,7 @@ const subreddit = (name: string, launch: Launch) => {
       titles.push(title);
       return { id: `t3_${name}_${puzzle}`, permalink: `/r/${name}/${puzzle}/` };
     },
+    startScoreThread: async (postId) => `t1_${postId}`,
   };
   return { deps, titles };
 };
