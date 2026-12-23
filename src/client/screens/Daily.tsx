@@ -10,6 +10,7 @@ import type {
   DailyState,
   DailyStateResponse,
   ListenResponse,
+  PressResponse,
   SubmitResponse,
   UserStats,
 } from '../../shared/api';
@@ -24,6 +25,7 @@ import {
 } from '../../shared/game';
 import { msUntilNextPuzzle, puzzleDateLabel } from '../../shared/daily';
 import type { Melody } from '../../shared/melody';
+import { syncPresses, type PendingPress } from '../../shared/press';
 import { Keyboard } from '../components/Keyboard';
 import { Staff } from '../components/Staff';
 import { NoteNames, SettingsLine, Slots } from '../components/bits';
@@ -66,6 +68,12 @@ const useCountdown = (): string => {
   return h > 0 ? `${h} h ${m} min` : `${m} min`;
 };
 
+const sendPress = async (press: PendingPress): Promise<number> =>
+  (await request<PressResponse>('/api/daily/press', press)).saved;
+
+const waitBeforeRetry = (attempt: number): Promise<void> =>
+  new Promise((resolve) => window.setTimeout(resolve, 300 * attempt));
+
 export const Daily = (props: DailyProps) => {
   const { puzzle, daily, setDaily, settings, loggedIn } = props;
   const playback = usePlayback();
@@ -79,6 +87,9 @@ export const Daily = (props: DailyProps) => {
   const onComposerOpen = useCallback((open: boolean) => setComposing(open), []);
   // Key presses are sent one after another, so the server always gets them in order.
   const pressQueue = useRef<Promise<unknown>>(Promise.resolve());
+  // What the player has pressed, and how many of those presses the server says it has saved.
+  const playedRef = useRef<number[]>(played);
+  const savedRef = useRef(daily.status === 'playing' ? daily.played.length : 0);
 
   const melody = melodyOf(daily);
   const speller = spellerFor(melody);
@@ -107,7 +118,10 @@ export const Daily = (props: DailyProps) => {
 
   const enterPlay = async () => {
     const res = await request<DailyStateResponse>('/api/daily/ready', {});
-    setPlayed(res.daily.status === 'playing' ? res.daily.played : []);
+    const resumed = res.daily.status === 'playing' ? res.daily.played : [];
+    playedRef.current = resumed;
+    savedRef.current = resumed.length;
+    setPlayed(resumed);
     setDaily(res.daily);
   };
 
@@ -158,16 +172,22 @@ export const Daily = (props: DailyProps) => {
     if (daily.status !== 'playing' || busy) return;
     if (played.length >= noteCount) return;
     const next = [...played, midi];
+    playedRef.current = next;
     setPlayed(next);
     if (next.length === noteCount) {
       void submit(next);
     } else {
       // Each press is saved as you go, so reopening the post can't undo a wrong key.
-      pressQueue.current = pressQueue.current.then(() =>
-        request('/api/daily/press', { index: next.length - 1, midi }).catch(
-          () => undefined
-        )
-      );
+      // Any earlier press the server missed is sent again first, in order.
+      pressQueue.current = pressQueue.current.then(async () => {
+        savedRef.current = await syncPresses(
+          playedRef.current,
+          savedRef.current,
+          noteCount,
+          sendPress,
+          waitBeforeRetry
+        );
+      });
     }
   };
 
