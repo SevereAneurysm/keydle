@@ -41,13 +41,17 @@ export type InitResponse = {
   type: 'init';
   /** The puzzle this post belongs to (internal number; use for dates). */
   puzzle: number;
-  /** What this community calls this puzzle: "Keydle #number". */
-  number: number;
+  /** "Keydle #number", the same in every subreddit. Null before launch (a preview). */
+  number: number | null;
   /** Today's puzzle number. */
   today: number;
   /** Link to today's post, when this post is an older puzzle. */
   todayUrl: string | null;
   loggedIn: boolean;
+  /** The subreddit this post is in, without the r/. */
+  subreddit: string;
+  /** Whether the player has already joined it with Keydle's Join button. */
+  joined: boolean;
   settings: Settings;
   stats: UserStats;
   daily: DailyState;
@@ -66,6 +70,8 @@ export type CommentResponse = { url: string | null };
 export type SettingsRequest = { settings: Settings };
 export type SettingsResponse = { settings: Settings };
 
+export type JoinResponse = { joined: true };
+
 export type LeaderboardEntry = {
   rank: number;
   username: string;
@@ -74,8 +80,8 @@ export type LeaderboardEntry = {
 };
 export type LeaderboardResponse = {
   puzzle: number;
-  /** What this community calls the puzzle. */
-  number: number;
+  /** "Keydle #number", or null before launch (a preview). */
+  number: number | null;
   players: number;
   today: LeaderboardEntry[];
   allTime: LeaderboardEntry[];

@@ -11,8 +11,9 @@ import {
   type Settings,
 } from '../../shared/game.ts';
 import { zenMelody, type Melody } from '../../shared/melody.ts';
-import { puzzleNumber } from '../../shared/daily.ts';
+import { puzzleDate, puzzleNumber } from '../../shared/daily.ts';
 import {
+  COMMENT_FAILED_MESSAGE,
   commentOnResult,
   dailyState,
   listenDaily,
@@ -27,6 +28,7 @@ import {
 } from '../core/play.ts';
 import {
   ensureDailyPost,
+  ensureScoreThread,
   forgetPost,
   puzzleForPost,
   todayUrl,
@@ -38,8 +40,10 @@ import {
   type AccountCheck,
   getSettings,
   getStats,
+  hasJoined,
   keys,
   PUZZLE_DATA_TTL,
+  saveJoined,
   saveSettings,
 } from '../core/store.ts';
 import { createFakeKv, type FakeKv } from './fakeKv.ts';
@@ -390,20 +394,20 @@ void test('comment: needs a finished result, posts once, with the stats line', a
     posted.push(text);
     return { permalink: '/r/keydle_dev/comments/abc/x/def/' };
   };
-  assert.equal((await commentOnResult(kv, USER, TODAY, 'hi', post)).ok, false);
+  assert.equal(
+    (await commentOnResult(kv, USER, TODAY, 12, 'hi', post)).ok,
+    false
+  );
   await finish(kv);
-  const first = value(await commentOnResult(kv, USER, TODAY, ' hi ', post));
+  const first = value(await commentOnResult(kv, USER, TODAY, 12, ' hi ', post));
   assert.equal(
     first.url,
     'https://www.reddit.com/r/keydle_dev/comments/abc/x/def/'
   );
   assert.equal(posted.length, 1);
-  assert.match(
-    posted[0] ?? '',
-    /^hi\n\n\^\(Keydle #\d+ \| Score: 1,000\/2,000/
-  );
+  assert.match(posted[0] ?? '', /^hi\n\n\^\(Keydle #12 \| Score: 1,000\/2,000/);
   assert.equal(
-    (await commentOnResult(kv, USER, TODAY, 'again', post)).ok,
+    (await commentOnResult(kv, USER, TODAY, 12, 'again', post)).ok,
     false
   );
   assert.equal(posted.length, 1);
@@ -414,12 +418,12 @@ void test('comment: a blank comment is just the stats line', async () => {
   await finish(kv);
   let text = '';
   value(
-    await commentOnResult(kv, USER, TODAY, undefined, async (t) => {
+    await commentOnResult(kv, USER, TODAY, 12, undefined, async (t) => {
       text = t;
       return {};
     })
   );
-  assert.match(text, /^\^\(Keydle #/);
+  assert.match(text, /^\^\(Keydle #12 /);
 });
 
 void test('comment: over 500 characters or not text is refused, nothing posted', async () => {
@@ -431,17 +435,24 @@ void test('comment: over 500 characters or not text is refused, nothing posted',
     return {};
   };
   const tooLong = 'x'.repeat(COMMENT_MAX_LENGTH + 1);
-  const long = await commentOnResult(kv, USER, TODAY, tooLong, post);
+  const long = await commentOnResult(kv, USER, TODAY, 12, tooLong, post);
   assert.equal(long.ok, false);
   if (!long.ok) assert.equal(long.status, 400);
   assert.equal(
-    (await commentOnResult(kv, USER, TODAY, { text: 'x' }, post)).ok,
+    (await commentOnResult(kv, USER, TODAY, 12, { text: 'x' }, post)).ok,
     false
   );
   assert.equal(calls, 0);
   // Exactly 500 is fine.
   value(
-    await commentOnResult(kv, USER, TODAY, 'x'.repeat(COMMENT_MAX_LENGTH), post)
+    await commentOnResult(
+      kv,
+      USER,
+      TODAY,
+      12,
+      'x'.repeat(COMMENT_MAX_LENGTH),
+      post
+    )
   );
   assert.equal(calls, 1);
 });
@@ -456,8 +467,8 @@ void test('comment: a double tap posts one comment', async () => {
     return {};
   };
   await Promise.all([
-    commentOnResult(kv, USER, TODAY, 'a', post),
-    commentOnResult(kv, USER, TODAY, 'b', post),
+    commentOnResult(kv, USER, TODAY, 12, 'a', post),
+    commentOnResult(kv, USER, TODAY, 12, 'b', post),
   ]);
   assert.equal(calls, 1);
 });
@@ -465,12 +476,21 @@ void test('comment: a double tap posts one comment', async () => {
 void test('comment: if Reddit fails, the player can try again', async () => {
   const kv = createFakeKv();
   await finish(kv);
-  await assert.rejects(
-    commentOnResult(kv, USER, TODAY, 'a', async () => {
-      throw new Error('reddit down');
-    })
-  );
-  value(await commentOnResult(kv, USER, TODAY, 'a', async () => ({})));
+  const failed = await commentOnResult(kv, USER, TODAY, 12, 'a', async () => {
+    throw new Error('reddit down');
+  });
+  assert.deepEqual(failed, {
+    ok: false,
+    status: 502,
+    message: COMMENT_FAILED_MESSAGE,
+  });
+  const commented = async () => {
+    const state = await dailyState(kv, TODAY, TODAY, USER);
+    return state.status === 'done' ? state.result.commented : undefined;
+  };
+  assert.equal(await commented(), false);
+  value(await commentOnResult(kv, USER, TODAY, 12, 'a', async () => ({})));
+  assert.equal(await commented(), true);
 });
 
 void test('comment: marking a result commented keeps its original expiry', async () => {
@@ -479,7 +499,7 @@ void test('comment: marking a result commented keeps its original expiry', async
   const key = keys.result(TODAY, USER);
   const before = kv.expiresAt(key);
   await new Promise((resolve) => setTimeout(resolve, 1100));
-  value(await commentOnResult(kv, USER, TODAY, '', async () => ({})));
+  value(await commentOnResult(kv, USER, TODAY, 12, '', async () => ({})));
   const after = kv.expiresAt(key);
   assert.ok(before !== undefined && after !== undefined);
   assert.ok(Math.abs(after - before) < 1000, `${before} -> ${after}`);
@@ -492,6 +512,7 @@ const postDeps = (kv: FakeKv) => {
   const deps: PostDeps = {
     kv,
     subredditName: 'keydle_dev',
+    launch: TODAY - 11,
     submitPost: async ({ puzzle }) => {
       made++;
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -500,6 +521,7 @@ const postDeps = (kv: FakeKv) => {
         permalink: `/r/keydle_dev/comments/p${puzzle}_${made}/`,
       };
     },
+    startScoreThread: async (postId) => `t1_${postId}`,
   };
   return { deps, made: () => made };
 };
@@ -563,6 +585,125 @@ void test('posting: a post knows its puzzle from post data or the stored mapping
   assert.equal(await puzzleForPost(kv, undefined, undefined, 99), 99);
 });
 
+// ---------- Pinning ----------
+
+void test('pinning: each new daily takes over the pin from the one before', async () => {
+  const kv = createFakeKv();
+  const { deps } = postDeps(kv);
+  const log: string[] = [];
+  let until = 0;
+  const pinning: PostDeps = {
+    ...deps,
+    pins: {
+      pin: async (id, end) => {
+        until = end.getTime();
+        log.push(`pin ${id}`);
+      },
+      unpin: async (id) => void log.push(`unpin ${id}`),
+    },
+  };
+  const first = await ensureDailyPost(pinning, TODAY);
+  // The hourly job runs again: nothing is pinned twice, even if a moderator unpinned it.
+  await ensureDailyPost(pinning, TODAY);
+  const second = await ensureDailyPost(pinning, TODAY + 1);
+  assert.deepEqual(log, [
+    `pin ${first?.postId}`,
+    `unpin ${first?.postId}`,
+    `pin ${second?.postId}`,
+  ]);
+  // The pin outlives its own day, so there's no gap before the next post.
+  assert.equal(until, puzzleDate(TODAY + 3).getTime());
+});
+
+void test('pinning: if Reddit refuses the pin or the scores comment, the post still stands', async () => {
+  const kv = createFakeKv();
+  const { deps, made } = postDeps(kv);
+  const refuse = async () => {
+    throw new Error('no permission');
+  };
+  const post = await ensureDailyPost(
+    {
+      ...deps,
+      pins: { pin: refuse, unpin: refuse },
+      startScoreThread: refuse,
+    },
+    TODAY
+  );
+  assert.ok(post?.created);
+  assert.equal(await kv.get(keys.dayPost(TODAY)), post.postId);
+  await ensureDailyPost(deps, TODAY);
+  assert.equal(made(), 1);
+});
+
+// ---------- The pinned scores comment ----------
+
+void test('scores comment: made once per post, even when players share at the same time', async () => {
+  const kv = createFakeKv();
+  let made = 0;
+  const create = async () => {
+    made++;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return `t1_${made}`;
+  };
+  await Promise.allSettled([
+    ensureScoreThread(kv, 't3_a', create),
+    ensureScoreThread(kv, 't3_a', create),
+  ]);
+  assert.equal(await ensureScoreThread(kv, 't3_a', create), 't1_1');
+  assert.equal(made, 1);
+  // Another post gets its own.
+  assert.equal(await ensureScoreThread(kv, 't3_b', create), 't1_2');
+});
+
+void test('scores comment: ready with the daily post, and forgotten with it', async () => {
+  const kv = createFakeKv();
+  const { deps } = postDeps(kv);
+  const pins = { pin: async () => {}, unpin: async () => {} };
+  const post = await ensureDailyPost({ ...deps, pins }, TODAY);
+  assert.ok(post);
+  assert.equal(
+    await kv.get(keys.scoreThread(post.postId)),
+    `t1_${post.postId}`
+  );
+  await forgetPost(kv, post.postId);
+  assert.deepEqual(
+    kv.keys().filter((k) => k !== keys.dayPost(TODAY)),
+    []
+  );
+});
+
+void test('scores comment: only results shared without words go there', async () => {
+  for (const [text, scoreOnly] of [
+    ['', true],
+    ['   \n ', true],
+    [undefined, true],
+    ['Whew!', false],
+  ] as const) {
+    const kv = createFakeKv();
+    await finish(kv);
+    const seen: boolean[] = [];
+    value(
+      await commentOnResult(kv, USER, TODAY, 12, text, async (_, bare) => {
+        seen.push(bare);
+        return {};
+      })
+    );
+    assert.deepEqual(seen, [scoreOnly], JSON.stringify(text));
+  }
+});
+
+// ---------- Joining ----------
+
+void test('joining: remembered per subreddit, and wiped with the account', async () => {
+  const kv = createFakeKv();
+  assert.equal(await hasJoined(kv, USER, 't5_a'), false);
+  await saveJoined(kv, USER, 't5_a');
+  assert.equal(await hasJoined(kv, USER, 't5_a'), true);
+  assert.equal(await hasJoined(kv, USER, 't5_b'), false);
+  await forgetUser(kv, USER, TODAY);
+  assert.equal(await hasJoined(kv, USER, 't5_a'), false);
+});
+
 // ---------- TTLs ----------
 
 void test('TTL: every per-puzzle key expires within 30 days', async () => {
@@ -572,7 +713,7 @@ void test('TTL: every per-puzzle key expires within 30 days', async () => {
   assert.ok(post);
   // Two players: one finishes and comments, one stops mid-game.
   await finish(kv);
-  value(await commentOnResult(kv, USER, TODAY, 'hi', async () => ({})));
+  value(await commentOnResult(kv, USER, TODAY, 12, 'hi', async () => ({})));
   const bob: DailyCtx = { ...ctx, userId: 't2_bob' };
   await startPlaying(kv, DEFAULT_SETTINGS, bob);
   value(await pressDaily(kv, bob, 0, 60));

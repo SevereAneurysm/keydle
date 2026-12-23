@@ -102,7 +102,9 @@ export const Splash = () => {
       <div className="flex items-baseline gap-2">
         <h1 className="display text-4xl">Keydle</h1>
         {number !== undefined && (
-          <span className="display text-xl muted">#{number}</span>
+          <span className="display text-xl muted">
+            {number === null ? 'preview' : `#${number}`}
+          </span>
         )}
       </div>
       <MiniKeys />

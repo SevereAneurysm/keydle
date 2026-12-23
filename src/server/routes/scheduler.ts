@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
-import { redis } from '@devvit/web/server';
 import { puzzleNumber } from '../../shared/daily.ts';
-import { checkAccount, postDeps } from '../core/devvit.ts';
+import { checkAccount, postDeps, stores } from '../core/devvit.ts';
 import { ensureDailyPost } from '../core/posts.ts';
 import { sweepUsers } from '../core/store.ts';
 
@@ -16,13 +15,16 @@ export const scheduler = new Hono();
  */
 scheduler.post('/daily-post', async (c) => {
   try {
-    await ensureDailyPost(postDeps());
+    await ensureDailyPost(await postDeps());
   } catch (error) {
     console.error('Scheduled daily post failed', error);
   }
   try {
-    const wiped = await sweepUsers(redis, checkAccount, puzzleNumber());
-    if (wiped > 0) console.log(`Removed data for ${wiped} deleted account(s)`);
+    for (const kv of [stores.live, stores.preview]) {
+      const wiped = await sweepUsers(kv, checkAccount, puzzleNumber());
+      if (wiped > 0)
+        console.log(`Removed data for ${wiped} deleted account(s)`);
+    }
   } catch (error) {
     console.error('Account check failed', error);
   }

@@ -10,6 +10,7 @@ import type {
   DailyState,
   DailyStateResponse,
   ListenResponse,
+  PressResponse,
   SubmitResponse,
   UserStats,
 } from '../../shared/api';
@@ -22,24 +23,39 @@ import {
   showsKeyLabels,
   type Settings,
 } from '../../shared/game';
-import { msUntilNextPuzzle, puzzleDateLabel } from '../../shared/daily';
+import {
+  msUntilNextPuzzle,
+  puzzleDateLabel,
+  puzzleName,
+} from '../../shared/daily';
 import type { Melody } from '../../shared/melody';
+import { syncPresses, type PendingPress } from '../../shared/press';
 import { Keyboard } from '../components/Keyboard';
 import { Staff } from '../components/Staff';
-import { NoteNames, SettingsLine, Slots } from '../components/bits';
+import {
+  NoteNames,
+  SettingsLine,
+  Slots,
+  SoundReminder,
+} from '../components/bits';
 import { CommentComposer } from '../components/CommentComposer';
+import { JoinButton } from '../components/JoinButton';
 import { usePlayback } from '../hooks/usePlayback';
-import { errorText, request } from '../lib/api';
+import { errorText, isRetryable, request } from '../lib/api';
+import { withRetry } from '../../shared/retry';
 import { playKey, unlockAudio } from '../lib/audio';
 import { keyName, spellerFor } from '../lib/spelling';
 
 type DailyProps = {
   puzzle: number;
-  /** What this community calls the puzzle ("Keydle #number"). */
-  number: number;
+  /** "Keydle #number", or null before launch (a preview). */
+  number: number | null;
   today: number;
   todayUrl: string | null;
   loggedIn: boolean;
+  subreddit: string;
+  joined: boolean;
+  onJoined: () => void;
   daily: DailyState;
   setDaily: (daily: DailyState) => void;
   settings: Settings;
@@ -65,6 +81,12 @@ const useCountdown = (): string => {
   return h > 0 ? `${h} h ${m} min` : `${m} min`;
 };
 
+const sendPress = async (press: PendingPress): Promise<number> =>
+  (await request<PressResponse>('/api/daily/press', press)).saved;
+
+const waitBeforeRetry = (attempt: number): Promise<void> =>
+  new Promise((resolve) => window.setTimeout(resolve, 300 * attempt));
+
 export const Daily = (props: DailyProps) => {
   const { puzzle, daily, setDaily, settings, loggedIn } = props;
   const playback = usePlayback();
@@ -78,6 +100,9 @@ export const Daily = (props: DailyProps) => {
   const onComposerOpen = useCallback((open: boolean) => setComposing(open), []);
   // Key presses are sent one after another, so the server always gets them in order.
   const pressQueue = useRef<Promise<unknown>>(Promise.resolve());
+  // What the player has pressed, and how many of those presses the server says it has saved.
+  const playedRef = useRef<number[]>(played);
+  const savedRef = useRef(daily.status === 'playing' ? daily.played.length : 0);
 
   const melody = melodyOf(daily);
   const speller = spellerFor(melody);
@@ -106,7 +131,10 @@ export const Daily = (props: DailyProps) => {
 
   const enterPlay = async () => {
     const res = await request<DailyStateResponse>('/api/daily/ready', {});
-    setPlayed(res.daily.status === 'playing' ? res.daily.played : []);
+    const resumed = res.daily.status === 'playing' ? res.daily.played : [];
+    playedRef.current = resumed;
+    savedRef.current = resumed.length;
+    setPlayed(resumed);
     setDaily(res.daily);
   };
 
@@ -143,9 +171,11 @@ export const Daily = (props: DailyProps) => {
   const submit = (notes: number[]) =>
     run(async () => {
       await pressQueue.current;
-      const res = await request<SubmitResponse>('/api/daily/submit', {
-        played: notes,
-      });
+      // The server hands back the first result on a repeat submit, so retrying is safe.
+      const res = await withRetry(
+        () => request<SubmitResponse>('/api/daily/submit', { played: notes }),
+        isRetryable
+      );
       setDaily(res.daily);
       props.setStats(res.stats);
     });
@@ -155,16 +185,22 @@ export const Daily = (props: DailyProps) => {
     if (daily.status !== 'playing' || busy) return;
     if (played.length >= noteCount) return;
     const next = [...played, midi];
+    playedRef.current = next;
     setPlayed(next);
     if (next.length === noteCount) {
       void submit(next);
     } else {
       // Each press is saved as you go, so reopening the post can't undo a wrong key.
-      pressQueue.current = pressQueue.current.then(() =>
-        request('/api/daily/press', { index: next.length - 1, midi }).catch(
-          () => undefined
-        )
-      );
+      // Any earlier press the server missed is sent again first, in order.
+      pressQueue.current = pressQueue.current.then(async () => {
+        savedRef.current = await syncPresses(
+          playedRef.current,
+          savedRef.current,
+          noteCount,
+          sendPress,
+          waitBeforeRetry
+        );
+      });
     }
   };
 
@@ -232,6 +268,7 @@ export const Daily = (props: DailyProps) => {
         <div className="mb-5">
           <SettingsLine settings={settings} onOpen={props.openSettings} />
         </div>
+        <SoundReminder />
         <button
           type="button"
           className="btn btn-primary"
@@ -299,6 +336,15 @@ export const Daily = (props: DailyProps) => {
         </p>
         <Slots count={noteCount} filled={played.length} />
         {busy && <p className="muted text-sm mt-3">Marking…</p>}
+        {!busy && error && played.length === noteCount && (
+          <button
+            type="button"
+            className="btn btn-primary mt-4"
+            onClick={() => void submit(played)}
+          >
+            Try again
+          </button>
+        )}
       </Centered>
     );
   } else if (daily.status === 'done') {
@@ -359,6 +405,9 @@ export const Daily = (props: DailyProps) => {
             />
           </div>
         )}
+        {!props.joined && (
+          <JoinButton subreddit={props.subreddit} onJoined={props.onJoined} />
+        )}
         <NextUp {...props} />
       </div>
     );
@@ -367,7 +416,7 @@ export const Daily = (props: DailyProps) => {
       <Centered>
         <p className="display text-2xl mb-1">This puzzle has ended</p>
         <p className="muted mb-4">
-          You didn’t play Keydle #{props.number}. You can still hear how it
+          You didn’t play {puzzleName(props.number)}. You can still hear how it
           went.
         </p>
         <button
@@ -387,7 +436,7 @@ export const Daily = (props: DailyProps) => {
     <>
       <div className="flex-1 overflow-y-auto px-4 pt-3 pb-4 flex flex-col items-center">
         <header className="w-full flex items-baseline justify-between mb-4">
-          <h1 className="display text-2xl">Keydle #{props.number}</h1>
+          <h1 className="display text-2xl">{puzzleName(props.number)}</h1>
           <span className="muted text-sm">{puzzleDateLabel(puzzle)}</span>
         </header>
         <div className="w-full max-w-md flex-1 flex flex-col items-center justify-center">

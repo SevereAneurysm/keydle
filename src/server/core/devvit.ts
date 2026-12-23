@@ -1,13 +1,75 @@
-// Wires Keydle's post logic to the real Devvit clients.
+// Wires Keydle's server logic to the real Devvit clients.
 
-import { context, reddit, redis } from '@devvit/web/server';
-import { isT2 } from '@devvit/web/shared';
-import type { PostDeps } from './posts.ts';
+import { context, reddit, redis, settings } from '@devvit/web/server';
+import { isT1, isT2, isT3 } from '@devvit/web/shared';
+import { parseLaunchDate, type Launch } from '../../shared/daily.ts';
+import { storesFrom } from './launch.ts';
+import { ensureScoreThread, type PostDeps } from './posts.ts';
 import type { AccountCheck } from './store.ts';
 
-export const postDeps = (): PostDeps => ({
+/** Players and scores, shared by every subreddit Keydle runs in. */
+export const stores = storesFrom(redis.global);
+
+/** Launch day, from the app's `launchDate` setting (`npx devvit settings set launchDate`). */
+export const getLaunch = async (): Promise<Launch> => {
+  const text = await settings.get<string>('launchDate');
+  if (!text) return undefined;
+  const launch = parseLaunchDate(text);
+  if (launch === undefined)
+    console.error(
+      `launchDate "${text}" isn't a date like 2027-01-05, so Keydle stays in preview`
+    );
+  return launch;
+};
+
+const getPost = async (postId: string) => {
+  if (!isT3(postId)) throw new Error(`Not a post ID: ${postId}`);
+  return reddit.getPostById(postId);
+};
+
+const pins: PostDeps['pins'] = {
+  pin: async (postId, until) =>
+    (await getPost(postId)).highlight({ highlightUntil: until }),
+  unpin: async (postId) => (await getPost(postId)).unhighlight(),
+};
+
+/** Posts the pinned comment that score-only comments reply to, from the app's account. */
+export const startScoreThread = async (postId: string): Promise<string> => {
+  if (!isT3(postId)) throw new Error(`Not a post ID: ${postId}`);
+  const comment = await reddit.submitComment({
+    id: postId,
+    text: 'Scores go here. If you share your result without adding any words, Keydle posts it as a reply to this comment.',
+    runAs: 'APP',
+  });
+  try {
+    await comment.distinguish(true); // true: pin it to the top
+  } catch (error) {
+    // Still use this comment: making another on every try would fill the post with them.
+    console.error('Pinning the scores comment failed', error);
+  }
+  return comment.id;
+};
+
+/** Comments as the player: under the pinned scores comment, or on the post itself. */
+export const commentAsPlayer = async (
+  postId: string,
+  text: string,
+  scoreOnly: boolean
+) => {
+  const id = scoreOnly
+    ? await ensureScoreThread(redis, postId, startScoreThread)
+    : postId;
+  if (!isT1(id) && !isT3(id)) throw new Error(`Can't comment on ${id}`);
+  return reddit.submitComment({ id, text, runAs: 'USER' });
+};
+
+export const postDeps = async (): Promise<PostDeps> => ({
   kv: redis,
   subredditName: context.subredditName,
+  launch: await getLaunch(),
+  startScoreThread,
+  // On unless a moderator turned it off in the app's settings for their subreddit.
+  ...((await settings.get<boolean>('pinDaily')) === false ? {} : { pins }),
   submitPost: async ({ puzzle, title, text }) => {
     const post = await reddit.submitCustomPost({
       subredditName: context.subredditName,

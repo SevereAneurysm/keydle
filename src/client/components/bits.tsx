@@ -152,6 +152,13 @@ const aidsText = (s: Settings): string => {
   return `With ${list}`;
 };
 
+/** Shown before anything plays: a listen is used up even if the phone is muted. */
+export const SoundReminder = () => (
+  <p className="text-sm mb-3">
+    Turn your sound on. An iPhone on silent may not play the melody.
+  </p>
+);
+
 /** The current difficulty at a glance; opens Settings. */
 export const SettingsLine = ({
   settings,

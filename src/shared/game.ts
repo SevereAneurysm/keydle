@@ -1,6 +1,8 @@
 // Rules of Keydle: difficulty settings, marking, scoring, and the results line.
 // Shared by the server (which keeps the official score) and the browser (which shows it).
 
+import { puzzleName } from './daily.ts';
+
 // ---------- Settings ----------
 
 export type LabelMode = 'auto' | 'on' | 'off';
@@ -202,7 +204,8 @@ export const settingsSummary = (s: Settings): string => {
 };
 
 export type ResultSummary = {
-  puzzle: number;
+  /** The number players see, or null before launch. */
+  number: number | null;
   points: number;
   accuracy: number;
   multiplier: number;
@@ -213,7 +216,7 @@ export type ResultSummary = {
 /** The small auto-generated line at the bottom of a results comment (Reddit superscript). */
 export const resultLine = (r: ResultSummary): string =>
   [
-    `Keydle #${r.puzzle}`,
+    puzzleName(r.number),
     `Score: ${formatPoints(r.points)}/${formatPoints(MAX_POINTS)}`,
     `Accuracy: ${formatPercent(r.accuracy)}`,
     `Multiplier: ${r.multiplier.toFixed(1)}x`,

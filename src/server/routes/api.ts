@@ -7,6 +7,7 @@ import type {
   DailyStateResponse,
   ErrorResponse,
   InitResponse,
+  JoinResponse,
   LeaderboardEntry,
   LeaderboardResponse,
   ListenResponse,
@@ -18,6 +19,9 @@ import type {
 } from '../../shared/api.ts';
 import { cleanSettings, DEFAULT_SETTINGS } from '../../shared/game.ts';
 import { displayNumber, puzzleNumber } from '../../shared/daily.ts';
+import { commentAsPlayer, getLaunch, stores } from '../core/devvit.ts';
+import type { Kv } from '../core/kv.ts';
+import { storeFor } from '../core/launch.ts';
 import {
   commentOnResult,
   dailyState,
@@ -35,10 +39,11 @@ import { puzzleForPost, todayUrl } from '../core/posts.ts';
 import {
   cacheName,
   forgetUser,
-  getFirstPuzzle,
   getSettings,
   getStats,
+  hasJoined,
   keys,
+  saveJoined,
   saveSettings,
 } from '../core/store.ts';
 
@@ -80,30 +85,50 @@ const reply = <T, R>(
         outcome.status
       );
 
-const thisPuzzle = () =>
-  puzzleForPost(redis, context.postId, context.postData, puzzleNumber());
+type Now = {
+  /** The puzzle this post belongs to, its number for players, and its data. */
+  puzzle: number;
+  number: number | null;
+  puzzleKv: Kv;
+  /** Today's puzzle, and the data that stats, settings and Zen use. */
+  today: number;
+  kv: Kv;
+};
 
-/** What this community calls a puzzle ("Keydle #n"). */
-const communityNumber = async (puzzle: number): Promise<number> =>
-  displayNumber(puzzle, await getFirstPuzzle(redis, puzzleNumber()));
+/** Works out which puzzle and which data a request is about. */
+const getNow = async (): Promise<Now> => {
+  const today = puzzleNumber();
+  const [puzzle, launch] = await Promise.all([
+    // Posts belong to one subreddit, so this lookup uses its own Redis.
+    puzzleForPost(redis, context.postId, context.postData, today),
+    getLaunch(),
+  ]);
+  return {
+    puzzle,
+    number: displayNumber(puzzle, launch),
+    puzzleKv: storeFor(stores, puzzle, launch),
+    today,
+    kv: storeFor(stores, today, launch),
+  };
+};
 
-/** The logged-in player, the puzzle this post belongs to, and today's puzzle. */
-const dailyCtx = async (): Promise<DailyCtx | undefined> => {
+/** The logged-in player, the puzzle this post belongs to, and where its data is. */
+const dailyCtx = async (): Promise<{ kv: Kv; ctx: DailyCtx } | undefined> => {
   const userId = context.userId;
   if (!userId) return undefined;
-  return { userId, puzzle: await thisPuzzle(), today: puzzleNumber() };
+  const { puzzle, puzzleKv, today } = await getNow();
+  return { kv: puzzleKv, ctx: { userId, puzzle, today } };
 };
 
 // ---------- Init ----------
 
 api.get('/init', async (c) => {
   const userId = context.userId;
-  const today = puzzleNumber();
-  const puzzle = await thisPuzzle();
-  const [settings, stats, daily, link] = await Promise.all([
-    userId ? getSettings(redis, userId) : Promise.resolve(DEFAULT_SETTINGS),
+  const { puzzle, number, puzzleKv, today, kv } = await getNow();
+  const [settings, stats, daily, link, joined] = await Promise.all([
+    userId ? getSettings(kv, userId) : Promise.resolve(DEFAULT_SETTINGS),
     userId
-      ? getStats(redis, userId, today)
+      ? getStats(kv, userId, today)
       : Promise.resolve({
           points: 0,
           played: 0,
@@ -111,18 +136,21 @@ api.get('/init', async (c) => {
           bestStreak: 0,
           zenBest: 0,
         }),
-    dailyState(redis, puzzle, today, userId),
+    dailyState(puzzleKv, puzzle, today, userId),
     puzzle === today
       ? Promise.resolve(null)
       : todayUrl(redis, context.subredditName, today),
+    userId ? hasJoined(kv, userId, context.subredditId) : false,
   ]);
   return c.json<InitResponse>({
     type: 'init',
     puzzle,
-    number: await communityNumber(puzzle),
+    number,
     today,
     todayUrl: link,
     loggedIn: Boolean(userId),
+    subreddit: context.subredditName,
+    joined,
     settings,
     stats,
     daily,
@@ -137,7 +165,8 @@ api.post('/settings', async (c) => {
   const userId = context.userId;
   if (!userId) return needLogin(c);
   const settings = cleanSettings((await readBody(c)).settings);
-  await saveSettings(redis, userId, settings);
+  const { kv } = await getNow();
+  await saveSettings(kv, userId, settings);
   return c.json<SettingsResponse>({ settings });
 });
 
@@ -145,55 +174,59 @@ api.post('/settings', async (c) => {
 
 /** Locks the player's settings for today and hands over the melody. */
 api.post('/daily/start', async (c) => {
-  const ctx = await dailyCtx();
-  if (!ctx) return needLogin(c);
+  const daily = await dailyCtx();
+  if (!daily) return needLogin(c);
   const body = await readBody(c);
-  return reply(c, await startDaily(redis, ctx, body.settings), (daily) => ({
-    daily,
-  }));
+  return reply(
+    c,
+    await startDaily(daily.kv, daily.ctx, body.settings),
+    (state) => ({
+      daily: state,
+    })
+  );
 });
 
 /** Uses up one of the three listens. */
 api.post('/daily/listen', async (c) => {
-  const ctx = await dailyCtx();
-  if (!ctx) return needLogin(c);
+  const daily = await dailyCtx();
+  if (!daily) return needLogin(c);
   return reply<{ listens: number }, ListenResponse>(
     c,
-    await listenDaily(redis, ctx),
+    await listenDaily(daily.kv, daily.ctx),
     (v) => v
   );
 });
 
 /** Ends listening. From now on, every key press counts. */
 api.post('/daily/ready', async (c) => {
-  const ctx = await dailyCtx();
-  if (!ctx) return needLogin(c);
+  const daily = await dailyCtx();
+  if (!daily) return needLogin(c);
   return reply(
     c,
-    await readyDaily(redis, ctx),
-    (daily): DailyStateResponse => ({ daily })
+    await readyDaily(daily.kv, daily.ctx),
+    (state): DailyStateResponse => ({ daily: state })
   );
 });
 
 /** Saves one key press as it happens, so a wrong key can't be undone by reopening the post. */
 api.post('/daily/press', async (c) => {
-  const ctx = await dailyCtx();
-  if (!ctx) return needLogin(c);
+  const daily = await dailyCtx();
+  if (!daily) return needLogin(c);
   const body = await readBody(c);
   return reply<{ saved: number }, PressResponse>(
     c,
-    await pressDaily(redis, ctx, body.index, body.midi),
+    await pressDaily(daily.kv, daily.ctx, body.index, body.midi),
     (v) => v
   );
 });
 
 api.post('/daily/submit', async (c) => {
-  const ctx = await dailyCtx();
-  if (!ctx) return needLogin(c);
+  const daily = await dailyCtx();
+  if (!daily) return needLogin(c);
   const body = await readBody(c);
   return reply(
     c,
-    await submitDaily(redis, ctx, body.played),
+    await submitDaily(daily.kv, daily.ctx, body.played),
     (v): SubmitResponse => v
   );
 });
@@ -208,28 +241,55 @@ api.post('/daily/comment', async (c) => {
   if (!userId) return needLogin(c);
   if (!postId) return badRequest(c, 'Open a Keydle post to share your result.');
   const body = await readBody(c);
-  const puzzle = await thisPuzzle();
+  const { puzzle, number, puzzleKv } = await getNow();
   const outcome = await commentOnResult(
-    redis,
+    puzzleKv,
     userId,
     puzzle,
+    number,
     body.text,
-    (text) => reddit.submitComment({ id: postId, text, runAs: 'USER' }),
-    await communityNumber(puzzle)
+    (text, scoreOnly) => commentAsPlayer(postId, text, scoreOnly)
   );
   return reply(c, outcome, (v): CommentResponse => v);
+});
+
+// ---------- Joining the subreddit ----------
+
+/**
+ * Joins this subreddit from the player's own account.
+ * Only called when the player presses "Join"; nothing in the game depends on it.
+ */
+api.post('/join', async (c) => {
+  const userId = context.userId;
+  if (!userId) return needLogin(c);
+  try {
+    await reddit.subscribeToCurrentSubreddit();
+  } catch (error) {
+    console.error('Joining the subreddit failed', error);
+    return c.json<ErrorResponse>(
+      {
+        status: 'error',
+        message: 'Reddit didn’t accept that. Try again in a moment.',
+      },
+      502
+    );
+  }
+  const { kv } = await getNow();
+  await saveJoined(kv, userId, context.subredditId);
+  return c.json<JoinResponse>({ joined: true });
 });
 
 // ---------- Leaderboards ----------
 
 /** Turns user IDs into usernames. Users Reddit no longer knows are removed from Keydle. */
 const usernames = async (
+  kv: Kv,
   ids: string[],
   today: number
 ): Promise<Map<string, string>> => {
   const names = new Map<string, string>();
   if (ids.length === 0) return names;
-  const cached = await redis.mGet(ids.map((id) => keys.name(id)));
+  const cached = await kv.mGet(ids.map((id) => keys.name(id)));
   await Promise.all(
     ids.map(async (id, i) => {
       const hit = cached[i];
@@ -241,11 +301,12 @@ const usernames = async (
       try {
         const user = await reddit.getUserById(id);
         if (!user) {
-          await forgetUser(redis, id, today);
+          await forgetUser(stores.live, id, today);
+          await forgetUser(stores.preview, id, today);
           return;
         }
         names.set(id, user.username);
-        await cacheName(redis, id, user.username);
+        await cacheName(kv, id, user.username);
       } catch (error) {
         // A failed lookup is not proof the account is gone: skip this row, keep the data.
         console.error('Username lookup failed', error);
@@ -256,17 +317,17 @@ const usernames = async (
 };
 
 api.get('/leaderboard', async (c) => {
-  const today = puzzleNumber();
-  const puzzle = await thisPuzzle();
-  const top = (key: string) =>
-    redis.zRange(key, 0, 9, { by: 'rank', reverse: true });
+  const { puzzle, number, puzzleKv, today, kv } = await getNow();
+  const top = (from: Kv, key: string) =>
+    from.zRange(key, 0, 9, { by: 'rank', reverse: true });
   const [day, allTime, zen, players] = await Promise.all([
-    top(keys.dayScores(puzzle)),
-    top(keys.lifetime()),
-    top(keys.zenBoard()),
-    redis.zCard(keys.dayScores(puzzle)),
+    top(puzzleKv, keys.dayScores(puzzle)),
+    top(kv, keys.lifetime()),
+    top(kv, keys.zenBoard()),
+    puzzleKv.zCard(keys.dayScores(puzzle)),
   ]);
   const names = await usernames(
+    kv,
     [...new Set([...day, ...allTime, ...zen].map((e) => e.member))],
     today
   );
@@ -290,7 +351,7 @@ api.get('/leaderboard', async (c) => {
       .map((entry, i) => ({ ...entry, rank: i + 1 }));
   return c.json<LeaderboardResponse>({
     puzzle,
-    number: await communityNumber(puzzle),
+    number,
     players,
     today: toEntries(day),
     allTime: toEntries(allTime),
@@ -304,8 +365,9 @@ api.post('/zen/start', async (c) => {
   const userId = context.userId;
   if (!userId) return needLogin(c);
   const body = await readBody(c);
+  const { kv, today } = await getNow();
   return c.json<ZenStartResponse>(
-    await startZen(redis, userId, puzzleNumber(), randomUUID(), body.settings)
+    await startZen(kv, userId, today, randomUUID(), body.settings)
   );
 });
 
@@ -313,9 +375,10 @@ api.post('/zen/phrase', async (c) => {
   const userId = context.userId;
   if (!userId) return needLogin(c);
   const body = await readBody(c);
+  const { kv } = await getNow();
   return reply(
     c,
-    await zenPhrase(redis, userId, body.index, body.played),
+    await zenPhrase(kv, userId, body.index, body.played),
     (v): ZenPhraseResponse => v
   );
 });

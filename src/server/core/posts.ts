@@ -1,12 +1,16 @@
-// Daily posts: one post per puzzle, made by the app account.
+// Daily posts: one post per puzzle in each subreddit, made by the app account.
+// Everything here uses the subreddit's own Redis, because each subreddit has its own posts.
 
 import {
   displayNumber,
+  puzzleDate,
   puzzleDateLabel,
+  puzzleName,
   puzzleNumber,
+  type Launch,
 } from '../../shared/daily.ts';
 import type { Kv } from './kv.ts';
-import { getFirstPuzzle, keys, PUZZLE_DATA_TTL } from './store.ts';
+import { keys, PUZZLE_DATA_TTL } from './store.ts';
 
 /** Marks a day whose post a moderator deleted, so the hourly check doesn't recreate it. */
 const DELETED = 'deleted';
@@ -14,14 +18,32 @@ const DELETED = 'deleted';
 export type DailyPost = { postId: string; url: string; created: boolean };
 
 export type PostDeps = {
+  /** This subreddit's own Redis. */
   kv: Kv;
   subredditName: string;
+  launch: Launch;
   /** Makes the Reddit post. Only called when there is no post for the day yet. */
   submitPost: (post: {
     puzzle: number;
     title: string;
     text: string;
   }) => Promise<{ id: string; permalink: string }>;
+  /** Pins and unpins posts. Left out when the subreddit has turned pinning off. */
+  pins?: {
+    pin: (postId: string, until: Date) => Promise<void>;
+    unpin: (postId: string) => Promise<void>;
+  };
+  /** Makes the pinned comment that score-only comments reply to. Returns its ID. */
+  startScoreThread: (postId: string) => Promise<string>;
+};
+
+/** Runs something that's nice to have. If it fails, that's logged and the daily post stays up. */
+const extra = async (what: string, task: () => Promise<unknown>) => {
+  try {
+    await task();
+  } catch (error) {
+    console.error(`${what} failed`, error);
+  }
 };
 
 const expiresIn = (seconds: number): Date =>
@@ -39,14 +61,11 @@ const urlFor = async (
  * Makes sure the puzzle has a post. Safe to call any number of times, from any number
  * of places at once (hourly scheduler, install/upgrade triggers, moderator menu).
  * With `force`, a post is made even if a moderator deleted the earlier one.
- * With `replace`, a new post is made even if one exists (used when restarting at #1,
- * because the old post's title has the old number). The old post still works.
  */
 export const ensureDailyPost = async (
   deps: PostDeps,
   puzzle: number = puzzleNumber(),
-  force = false,
-  replace = false
+  force = false
 ): Promise<DailyPost | undefined> => {
   const { kv, subredditName } = deps;
   const existingPost = async (): Promise<DailyPost | 'deleted' | undefined> => {
@@ -60,7 +79,7 @@ export const ensureDailyPost = async (
     };
   };
 
-  const before = replace ? undefined : await existingPost();
+  const before = await existingPost();
   if (before === 'deleted' && !force) return undefined;
   if (before && before !== 'deleted') return before;
 
@@ -72,18 +91,15 @@ export const ensureDailyPost = async (
 
   try {
     // Another caller may have made the post between our first check and our claim.
-    const after = replace ? undefined : await existingPost();
+    const after = await existingPost();
     if (after === 'deleted' && !force) return undefined;
     if (after && after !== 'deleted') return after;
 
-    const number = displayNumber(
-      puzzle,
-      await getFirstPuzzle(kv, puzzleNumber())
-    );
+    const name = puzzleName(displayNumber(puzzle, deps.launch));
     const post = await deps.submitPost({
       puzzle,
-      title: `Keydle #${number}: ${puzzleDateLabel(puzzle)}`,
-      text: `Keydle #${number}. Listen to a short melody, then play it back from memory. Open this post in the Reddit app or on new Reddit to play.`,
+      title: `${name}: ${puzzleDateLabel(puzzle)}`,
+      text: `${name}. Listen to a short melody, then play it back from memory. Open this post in the Reddit app or on new Reddit to play.`,
     });
     const url = `https://www.reddit.com${post.permalink}`;
     const expiration = expiresIn(PUZZLE_DATA_TTL);
@@ -91,7 +107,57 @@ export const ensureDailyPost = async (
     await kv.set(keys.postUrl(post.id), url, { expiration });
     // Kept without expiry: old posts must keep showing their own puzzle.
     await kv.set(keys.postPuzzle(post.id), String(puzzle));
+    await extra('Starting the scores comment', () =>
+      ensureScoreThread(kv, post.id, deps.startScoreThread)
+    );
+    await pinDaily(deps, post.id, puzzle);
     return { postId: post.id, url, created: true };
+  } finally {
+    await kv.del(lockKey);
+  }
+};
+
+/** Pins today's post in place of the last one Keydle pinned. Other pinned posts are left alone. */
+const pinDaily = async (
+  { kv, pins }: PostDeps,
+  postId: string,
+  puzzle: number
+): Promise<void> => {
+  if (!pins) return;
+  const previous = await kv.get(keys.pinned());
+  if (previous)
+    await extra('Unpinning the last daily post', () => pins.unpin(previous));
+  await extra('Pinning the daily post', async () => {
+    // Tomorrow's post takes over. If it never comes, the pin ends by itself a day later.
+    await pins.pin(postId, puzzleDate(puzzle + 2));
+    await kv.set(keys.pinned(), postId);
+  });
+};
+
+/**
+ * The pinned comment on a post that score-only comments reply to, made if it's missing.
+ * Reddit rejects games that post bare scores as top-level comments.
+ */
+export const ensureScoreThread = async (
+  kv: Kv,
+  postId: string,
+  create: PostDeps['startScoreThread']
+): Promise<string> => {
+  const key = keys.scoreThread(postId);
+  const existing = await kv.get(key);
+  if (existing) return existing;
+
+  // Two players sharing at once must not make two pinned comments.
+  const lockKey = `${key}:lock`;
+  const claim = await kv.incrBy(lockKey, 1);
+  await kv.expire(lockKey, 60);
+  if (claim !== 1) throw new Error('The scores comment is still being made');
+  try {
+    const madeMeanwhile = await kv.get(key);
+    if (madeMeanwhile) return madeMeanwhile;
+    const commentId = await create(postId);
+    await kv.set(key, commentId, { expiration: expiresIn(PUZZLE_DATA_TTL) });
+    return commentId;
   } finally {
     await kv.del(lockKey);
   }
@@ -145,5 +211,10 @@ export const forgetPost = async (kv: Kv, postId: string): Promise<void> => {
       expiration: expiresIn(PUZZLE_DATA_TTL),
     });
   }
-  await kv.del(keys.postPuzzle(postId), keys.postUrl(postId));
+  if ((await kv.get(keys.pinned())) === postId) await kv.del(keys.pinned());
+  await kv.del(
+    keys.postPuzzle(postId),
+    keys.postUrl(postId),
+    keys.scoreThread(postId)
+  );
 };

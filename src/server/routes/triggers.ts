@@ -8,7 +8,7 @@ export const triggers = new Hono();
 
 const postToday = async () => {
   try {
-    await ensureDailyPost(postDeps());
+    await ensureDailyPost(await postDeps());
   } catch (error) {
     console.error('Error posting daily Keydle', error);
   }

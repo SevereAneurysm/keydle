@@ -40,13 +40,15 @@ import {
   writeJson,
 } from './store.ts';
 
+/** HTTP statuses a core function can fail with (502: Reddit refused a call made for the player). */
+export type FailStatus = 400 | 401 | 409 | 502;
+
 /** A finished request, or an error with its HTTP status. */
 export type Outcome<T> =
-  | { ok: true; value: T }
-  | { ok: false; status: 400 | 401 | 409; message: string };
+  { ok: true; value: T } | { ok: false; status: FailStatus; message: string };
 
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
-const fail = <T>(status: 400 | 401 | 409, message: string): Outcome<T> => ({
+const fail = <T>(status: FailStatus, message: string): Outcome<T> => ({
   ok: false,
   status,
   message,
@@ -330,19 +332,28 @@ export const submitDaily = async (
 
 // ---------- Comment ----------
 
+/** Shown when Reddit refuses the player's comment; nothing is marked as shared. */
+export const COMMENT_FAILED_MESSAGE =
+  "Reddit didn't accept the comment. Try again in a moment.";
+
 /**
  * Posts the player's result as a comment, through `post` (which runs as the user).
  * Only ever called from the player's explicit "Post comment" button.
  * At most one comment per result; text over the limit is refused, not cut.
+ * If Reddit refuses, the error is logged and returned as a 502 so the player can retry.
  */
 export const commentOnResult = async (
   kv: Kv,
   userId: string,
   puzzle: number,
+  /** The number players see, or null before launch. */
+  number: number | null,
   textInput: unknown,
-  post: (text: string) => Promise<{ permalink?: string | undefined }>,
-  /** What this community calls the puzzle (defaults to the internal number). */
-  number: number = puzzle
+  /** `scoreOnly`: the player added no words, so it must go under the pinned scores comment. */
+  post: (
+    text: string,
+    scoreOnly: boolean
+  ) => Promise<{ permalink?: string | undefined }>
 ): Promise<Outcome<{ url: string | null }>> => {
   const key = keys.result(puzzle, userId);
   const result = await readJson(kv, key, isResult);
@@ -368,13 +379,17 @@ export const commentOnResult = async (
     comment = await post(
       buildComment(text, {
         ...result,
-        puzzle: number,
+        number,
         settings: cleanSettings(result.settings),
-      })
+      }),
+      text.trim() === ''
     );
   } catch (error) {
+    // Reddit refused (no comment permission, rate limit, locked post, outage).
+    // Free the lock so the player can try again, and say so plainly.
     await kv.del(lockKey);
-    throw error;
+    console.error(`Comment for puzzle ${puzzle} failed:`, error);
+    return fail(502, COMMENT_FAILED_MESSAGE);
   }
   await rewriteJson(kv, key, { ...result, commented: true }, PUZZLE_DATA_TTL);
   return ok({

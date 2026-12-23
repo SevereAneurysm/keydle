@@ -10,9 +10,10 @@ import {
 } from '../../shared/game';
 import { zenMelody, type Melody } from '../../shared/melody';
 import { Keyboard } from '../components/Keyboard';
-import { Lives, SettingsLine, Slots } from '../components/bits';
+import { Lives, SettingsLine, Slots, SoundReminder } from '../components/bits';
 import { usePlayback } from '../hooks/usePlayback';
-import { errorText, request } from '../lib/api';
+import { errorText, isRetryable, request } from '../lib/api';
+import { withRetry } from '../../shared/retry';
 import { playKey, unlockAudio } from '../lib/audio';
 import { spellerFor } from '../lib/spelling';
 import { Aids } from './Daily';
@@ -120,10 +121,14 @@ export const Zen = ({
     if (!run) return;
     setPhase('marking');
     try {
-      const res = await request<ZenPhraseResponse>('/api/zen/phrase', {
-        index: run.index,
-        played: notes,
-      });
+      const res = await withRetry(
+        () =>
+          request<ZenPhraseResponse>('/api/zen/phrase', {
+            index: run.index,
+            played: notes,
+          }),
+        isRetryable
+      );
       setLast(res);
       setRun({
         ...run,
@@ -135,8 +140,9 @@ export const Zen = ({
       if (res.newBest) onBest(res.best);
       setPhase(res.gameOver ? 'over' : 'feedback');
     } catch (e) {
+      // There are no marks to show, so go back to the start screen, where a new run can begin.
       setError(errorText(e));
-      setPhase('over');
+      setPhase('intro');
     }
   };
 
@@ -192,6 +198,7 @@ export const Zen = ({
         <div className="mb-5">
           <SettingsLine settings={settings} onOpen={openSettings} />
         </div>
+        <SoundReminder />
         <button
           type="button"
           className="btn btn-primary"

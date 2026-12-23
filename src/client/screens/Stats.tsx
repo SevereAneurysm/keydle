@@ -4,6 +4,7 @@ import type {
   LeaderboardResponse,
   UserStats,
 } from '../../shared/api';
+import { puzzleName } from '../../shared/daily';
 import { formatPoints } from '../../shared/game';
 import { errorText, request } from '../lib/api';
 
@@ -68,8 +69,13 @@ export const Stats = ({
       </div>
       {board === 'today' && data && (
         <p className="muted text-sm mb-1">
-          {data.players === 1 ? '1 player' : `${data.players} players`} on
-          Keydle #{data.number} so far.
+          {data.players === 1 ? '1 player' : `${data.players} players`} on{' '}
+          {puzzleName(data.number)} so far.
+        </p>
+      )}
+      {data && data.number === null && (
+        <p className="muted text-sm mb-1">
+          Preview scores don’t count. Everyone starts from zero on launch day.
         </p>
       )}
       {error && <p style={{ color: 'var(--red)' }}>{error}</p>}
