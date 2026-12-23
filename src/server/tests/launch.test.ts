@@ -1,5 +1,5 @@
-// The launch date and the shared store: Keydle #1 is the same day everywhere, every subreddit
-// shares one puzzle, one attempt and one leaderboard, and nothing before launch counts.
+// Launch and the global puzzle: Keydle #1 is the same day everywhere, every subreddit gets the
+// same melody, and nothing before launch counts.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,6 +34,7 @@ import {
   keys,
   saveSettings,
   sweepUsers,
+  adoptMelodySecret,
 } from '../core/store.ts';
 import { zenMelody } from '../../shared/melody.ts';
 import { createFakeKv } from './fakeKv.ts';
@@ -109,7 +110,7 @@ void test('launch date: puzzles before launch have no number', () => {
   assert.equal(puzzleName(1), 'Keydle #1');
 });
 
-// ---------- Shared by every subreddit ----------
+// ---------- The same everywhere ----------
 
 void test('global: every subreddit posts the same number on the same day', async () => {
   const a = subreddit('keydle', TODAY - 4);
@@ -123,24 +124,28 @@ void test('global: every subreddit posts the same number on the same day', async
   assert.equal(b.titles[0], a.titles[1]);
 });
 
-void test('global: subreddits starting at the same moment agree on the secret', async () => {
-  const shared = createFakeKv();
-  const salts = await Promise.all([1, 2, 3].map(() => getSalt(shared)));
-  assert.equal(new Set(salts).size, 1);
+void test('global: every subreddit gets the same melody from the app-wide secret', async () => {
+  const [a, b, c] = [createFakeKv(), createFakeKv(), createFakeKv()];
+  // One subreddit already had its own salt from before the secret was set.
+  await getSalt(b);
+  for (const kv of [a, b]) await adoptMelodySecret(kv, 'a long random text');
+  const melody = await playDaily(a);
+  assert.deepEqual(await playDaily(b), melody);
+  // Each keeps its own scores.
+  for (const kv of [a, b])
+    assert.equal(await kv.zCard(keys.dayScores(TODAY)), 1);
+
+  await adoptMelodySecret(c, 'another text');
+  assert.notEqual(await getSalt(c), await getSalt(a));
 });
 
-void test('global: starting in two subreddits at once makes one attempt', async () => {
-  const kv = storeFor(storesFrom(createFakeKv()), TODAY, TODAY);
-  await Promise.all([
-    startDaily(kv, ctx, DEFAULT_SETTINGS),
-    startDaily(kv, ctx, DEFAULT_SETTINGS),
-  ]);
-  value(await readyDaily(kv, ctx));
-  const notes = notesOf(await dailyState(kv, TODAY, TODAY, USER));
-  await Promise.all([submitDaily(kv, ctx, notes), submitDaily(kv, ctx, notes)]);
-  const stats = await getStats(kv, USER, TODAY);
-  assert.equal(stats.played, 1);
-  assert.equal(stats.points, 1500);
+void test('global: without the secret, a subreddit keeps one melody of its own', async () => {
+  const kv = createFakeKv();
+  await adoptMelodySecret(kv, undefined);
+  const salts = await Promise.all([1, 2, 3].map(() => getSalt(kv)));
+  assert.equal(new Set(salts).size, 1);
+  await adoptMelodySecret(kv, undefined);
+  assert.equal(await getSalt(kv), salts[0]);
 });
 
 // ---------- Preview and launch ----------

@@ -18,7 +18,7 @@ Each note is marked:
 
 Afterwards, **Play answer** replays the melody with the keys lit up, and **Play mine** replays your attempt.
 
-You get one attempt per puzzle, whichever subreddit you play it in. A new puzzle is posted every day at 00:00 UTC. If you'd already started, you can still finish.
+You get one attempt per puzzle. A new puzzle is posted every day at 00:00 UTC. If you'd already started, you can still finish.
 
 ## Scoring
 
@@ -61,7 +61,7 @@ Zen is endless practice. Each short phrase (3 to 6 notes) plays once, then after
 
 ## Stats and leaderboards
 
-The **Stats** tab shows your points, puzzles played, streaks and best Zen run, plus leaderboards for the current puzzle, all-time points and Zen. Every subreddit shares them.
+The **Stats** tab shows your points, puzzles played, streaks and best Zen run, plus leaderboards for the current puzzle, all-time points and Zen. Each subreddit keeps its own.
 
 ## Playing on a computer
 
@@ -76,9 +76,9 @@ Click the keys, or use your keyboard: `A S D F G H J K L ;` for the white keys a
 
 ## What Keydle stores
 
-Keydle keeps only what the game needs, linked to your Reddit user ID and shared by every subreddit that has it:
+Keydle keeps only what the game needs, linked to your Reddit user ID and kept separately per subreddit:
 
-- Your settings, lifetime points, games played, streaks, best Zen run, and where you used the Join button.
+- Your settings, lifetime points, games played, streaks, best Zen run, and whether you used the Join button.
 - Your attempt and result for each puzzle, and that puzzle's leaderboard (deleted after 30 days).
 - A Zen run in progress (deleted after a day).
 
@@ -91,6 +91,9 @@ Built with Devvit Web (React, Tailwind, Hono, Redis) and Tone.js.
 - `npm run dev`: playtest on your test subreddit
 - `npm run test:types`, `npm run lint`, `npm run test:unit`, `npm run build`: checks
 - `npm run deploy`: upload a new version; `npm run launch`: submit for review
-- `npx devvit settings set launchDate`: set the day of Keydle #1 in UTC, like `2027-01-05`. Until then Keydle is a preview and scores don't count. Don't change it after launch.
+- `npx devvit settings set launchDate`: set the day of Keydle #1 in UTC, like `2027-01-05`. Until then, scores don't count.
+- `npx devvit settings set melodySecret`: set a long random text, so every subreddit gets the same melody.
+
+Set both before launch, then leave them alone.
 
 Fonts: Young Serif and Noto Music, both under the SIL Open Font License.

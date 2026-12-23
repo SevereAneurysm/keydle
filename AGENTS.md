@@ -14,8 +14,8 @@ You are writing a Devvit web application that will be executed on Reddit.com.
   - `routes/`: thin Hono routes. `api.ts` (game API), `menu.ts`, `scheduler.ts`, `triggers.ts` (each mapped in `devvit.json`).
   - `core/`: the logic. `play.ts` (daily, comment, Zen), `store.ts` (every Redis key and user data), `posts.ts` (daily posts, pinning, the scores comment), `launch.ts` (preview or live data), `kv.ts` (the Redis type), `devvit.ts` (wires the real `redis`/`reddit`/`settings`/`context`).
   - Core code takes a `Kv` (or other dependencies) as an argument instead of importing `redis` or `reddit`, so it can be unit-tested. Only routes and `core/devvit.ts` import from `@devvit/web/server`.
-  - Players and scores are shared by every subreddit: use `stores` from `core/devvit.ts` (built on `redis.global`), picked with `storeFor`. Plain `redis` belongs to one subreddit and only holds its posts. Mixing them up splits or leaks scores.
-  - Before the `launchDate` setting, all shared data goes under `preview:`. After launch, `npm run dev` on the real app touches real scores, so test on the `sandbox` branch.
+  - Don't use `redis.global`: Reddit refuses it unless it has approved the app for it, and the test kit doesn't show that. Players and scores belong to each subreddit. What must match everywhere comes from app settings: `launchDate` (the number) and `melodySecret` (the melody).
+  - Players and scores go through `stores` from `core/devvit.ts`, picked with `storeFor`. Before the launch date, they go under `preview:` and never count.
   - Score-only comments must reply to the pinned scores comment, and joining or commenting must stay optional and separate (Devvit review rules).
   - `tests/`: unit tests. `fakeKv.ts` is an in-memory Redis for server tests.
 - `/src/client`: **Frontend Code**. This is executed inside of an iFrame on reddit.com

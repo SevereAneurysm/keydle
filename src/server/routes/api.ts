@@ -19,7 +19,12 @@ import type {
 } from '../../shared/api.ts';
 import { cleanSettings, DEFAULT_SETTINGS } from '../../shared/game.ts';
 import { displayNumber, puzzleNumber } from '../../shared/daily.ts';
-import { commentAsPlayer, getLaunch, stores } from '../core/devvit.ts';
+import {
+  commentAsPlayer,
+  getLaunch,
+  getMelodySecret,
+  stores,
+} from '../core/devvit.ts';
 import type { Kv } from '../core/kv.ts';
 import { storeFor } from '../core/launch.ts';
 import {
@@ -45,6 +50,7 @@ import {
   keys,
   saveJoined,
   saveSettings,
+  adoptMelodySecret,
 } from '../core/store.ts';
 
 export const api = new Hono();
@@ -98,15 +104,17 @@ type Now = {
 /** Works out which puzzle and which data a request is about. */
 const getNow = async (): Promise<Now> => {
   const today = puzzleNumber();
-  const [puzzle, launch] = await Promise.all([
-    // Posts belong to one subreddit, so this lookup uses its own Redis.
+  const [puzzle, launch, secret] = await Promise.all([
     puzzleForPost(redis, context.postId, context.postData, today),
     getLaunch(),
+    getMelodySecret(),
   ]);
+  const puzzleKv = storeFor(stores, puzzle, launch);
+  await adoptMelodySecret(puzzleKv, secret);
   return {
     puzzle,
     number: displayNumber(puzzle, launch),
-    puzzleKv: storeFor(stores, puzzle, launch),
+    puzzleKv,
     today,
     kv: storeFor(stores, today, launch),
   };

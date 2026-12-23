@@ -50,6 +50,12 @@
         "label": "Launch date",
         "helpText": "The day of Keydle #1 in UTC, like 2027-01-05. Until then Keydle is a preview and scores don't count. Don't change it after launch.",
         "placeholder": "2027-01-05"
+      },
+      "melodySecret": {
+        "type": "string",
+        "label": "Melody secret",
+        "helpText": "A long random text that melodies are made from, so every subreddit gets the same one. Set it before launch and don't change it after.",
+        "isSecret": true
       }
     },
     "subreddit": {
