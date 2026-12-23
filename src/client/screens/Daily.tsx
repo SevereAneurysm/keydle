@@ -28,7 +28,12 @@ import type { Melody } from '../../shared/melody';
 import { syncPresses, type PendingPress } from '../../shared/press';
 import { Keyboard } from '../components/Keyboard';
 import { Staff } from '../components/Staff';
-import { NoteNames, SettingsLine, Slots } from '../components/bits';
+import {
+  NoteNames,
+  SettingsLine,
+  Slots,
+  SoundReminder,
+} from '../components/bits';
 import { CommentComposer } from '../components/CommentComposer';
 import { usePlayback } from '../hooks/usePlayback';
 import { errorText, isRetryable, request } from '../lib/api';
@@ -255,6 +260,7 @@ export const Daily = (props: DailyProps) => {
         <div className="mb-5">
           <SettingsLine settings={settings} onOpen={props.openSettings} />
         </div>
+        <SoundReminder />
         <button
           type="button"
           className="btn btn-primary"

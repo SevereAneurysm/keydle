@@ -224,6 +224,8 @@ export const App = () => {
         <Zen
           visible={tab === 'zen'}
           loggedIn={init.loggedIn}
+          dailyUnderWay={dailyLocked}
+          goDaily={() => setTab('daily')}
           settings={settings}
           bestSoFar={stats.zenBest}
           onBest={(best) => setStats({ ...stats, zenBest: best })}

@@ -64,6 +64,8 @@ export type PlaybackOptions = {
 
 const CHORD_LENGTH = 1.1;
 const CHORD_GAP = 0.45;
+/** How long after a melody should have ended before we stop waiting for it, in seconds. */
+const STALL_GRACE = 3;
 
 /** Finishes whatever sequence is playing (only one plays at a time). */
 let interruptCurrent: (() => void) | null = null;
@@ -87,9 +89,11 @@ export const playSequence = ({
   transport.cancel();
 
   let finished = false;
+  let stallTimer = 0;
   const done = () => {
     if (finished) return;
     finished = true;
+    window.clearTimeout(stallTimer);
     if (interruptCurrent === interrupt) interruptCurrent = null;
     onDone();
   };
@@ -135,14 +139,19 @@ export const playSequence = ({
     );
     end = Math.max(end, start + note.duration);
   });
-  transport.schedule((time) => {
-    draw.schedule(done, time);
+  // Not through `draw`: it pauses while the game is hidden and then drops late events,
+  // so the melody would never be reported as finished.
+  transport.schedule(() => {
+    window.setTimeout(done, 0);
   }, end + 0.2);
   transport.start('+0.05');
+  // Phones can also freeze the audio clock itself in the background. Don't wait for ever.
+  stallTimer = window.setTimeout(interrupt, (end + STALL_GRACE) * 1000);
 
   // Stopping on purpose: silence, no onDone (the caller already knows).
   return () => {
     finished = true;
+    window.clearTimeout(stallTimer);
     if (interruptCurrent === interrupt) interruptCurrent = null;
     silence();
   };
