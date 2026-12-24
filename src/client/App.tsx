@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { DailyState, InitResponse, UserStats } from '../shared/api';
 import type { Settings } from '../shared/game';
+import { AboutSheet, ReportButton, type AboutPage } from './components/About';
 import { HowToPlay } from './components/HowToPlay';
 import { SettingsPanel } from './components/SettingsPanel';
 import { errorText, request } from './lib/api';
@@ -42,7 +43,9 @@ export const App = () => {
   const [daily, setDaily] = useState<DailyState>({ status: 'new' });
   const [settings, setSettings] = useState<Settings | null>(null);
   const [stats, setStats] = useState<UserStats | null>(null);
-  const [panel, setPanel] = useState<'settings' | 'help' | null>(null);
+  const [panel, setPanel] = useState<'settings' | 'help' | AboutPage | null>(
+    null
+  );
   const [zenActive, setZenActive] = useState(false);
   const [joined, setJoined] = useState(false);
 
@@ -87,6 +90,9 @@ export const App = () => {
         >
           Try again
         </button>
+        <div className="muted text-sm mt-2">
+          <ReportButton />
+        </div>
       </div>
     );
   }
@@ -256,7 +262,11 @@ export const App = () => {
             markHelpSeen();
             setPanel(null);
           }}
+          onOpenAbout={setPanel}
         />
+      )}
+      {(panel === 'privacy' || panel === 'terms' || panel === 'licences') && (
+        <AboutSheet page={panel} onClose={() => setPanel('help')} />
       )}
     </div>
   );

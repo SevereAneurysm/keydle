@@ -25,6 +25,11 @@ You are writing a Devvit web application that will be executed on Reddit.com.
     - `splash.html`: The initial React entry point (Inline View). This will be shown in the reddit.com feed. Please keep it fast and keep heavy dependencies inside of `game.html`
 - `/src/shared`: **Shared Code**. Code to share between the client and server: game rules and scoring (`game.ts`), melodies (`melody.ts`), puzzle dates (`daily.ts`), streaks (`streak.ts`). Keep it pure (no Devvit or browser imports).
 
+## Policies and licences
+
+- `PRIVACY.md` and `TERMS.md` are shown in the game as they are (`src/client/components/About.tsx`), so write them in the simple Markdown that `src/shared/markdown.ts` reads. If you change what `store.ts` keeps, or for how long, update `PRIVACY.md` and its date.
+- `licenses.json` (every bundled library with its licence) is made by the build. Don't write it by hand.
+
 ## Frontend
 
 ### Rules
