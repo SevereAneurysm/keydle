@@ -1,6 +1,6 @@
 # Keydle privacy policy
 
-Last updated: 24 December 2026
+Last updated: 25 December 2026
 
 Keydle is a free game that runs inside Reddit. It is made by an independent developer (SevereAneurysm on GitHub), called "we" here. It is not made or endorsed by Reddit.
 
@@ -45,7 +45,7 @@ If something goes wrong, the game logs the error so we can fix it.
 ## Deleting your data
 
 - If you delete your Reddit account, Keydle regularly checks for deleted accounts and removes everything linked to yours.
-- You can also ask us to delete your data, or to tell you what we hold, without deleting your account. Message the moderators of r/PitchedGame from the account you played with, and say which subreddits you played in.
+- You can also ask us to delete your data, or to tell you what we hold, without deleting your account. Message the moderators of r/keydle_dev from the account you played with, and say which subreddits you played in.
 - Comments you shared belong to your Reddit account. You can delete them on Reddit like any other comment.
 
 ## Your rights
@@ -58,4 +58,4 @@ Keydle is not for anyone under 13, or under the minimum age for Reddit in your c
 
 ## Changes and contact
 
-If this policy changes, we'll update it here and change the date at the top. For any question, message the moderators of r/PitchedGame.
+If this policy changes, we'll update it here and change the date at the top. For any question, message the moderators of r/keydle_dev.

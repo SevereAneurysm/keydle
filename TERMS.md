@@ -1,6 +1,6 @@
 # Keydle terms of use
 
-Last updated: 24 December 2026
+Last updated: 25 December 2026
 
 By playing Keydle you agree to these terms. If you don't agree, please don't play.
 
@@ -36,4 +36,4 @@ We may change, pause or stop Keydle at any time. Scores, streaks and leaderboard
 
 ## Changes and contact
 
-If these terms change, we'll update them here and change the date at the top. For any question, message the moderators of r/PitchedGame.
+If these terms change, we'll update them here and change the date at the top. For any question, message the moderators of r/keydle_dev.

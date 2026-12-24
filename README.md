@@ -86,7 +86,7 @@ Usernames are looked up from Reddit for leaderboards (cached for a day). When Re
 
 ## Help and policies
 
-Something wrong? Tap **?** in the game, then **Report a problem**, or message the moderators of r/PitchedGame.
+Something wrong? Tap **?** in the game, then **Report a problem**, or message the moderators of r/keydle_dev.
 
 - [Privacy policy](https://github.com/SevereAneurysm/keydle/blob/main/PRIVACY.md)
 - [Terms](https://github.com/SevereAneurysm/keydle/blob/main/TERMS.md)
