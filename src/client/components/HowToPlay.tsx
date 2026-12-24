@@ -1,6 +1,12 @@
+import { AboutLinks, type AboutPage } from './About';
 import { Sheet } from './bits';
 
-export const HowToPlay = ({ onClose }: { onClose: () => void }) => (
+type HowToPlayProps = {
+  onClose: () => void;
+  onOpenAbout: (page: AboutPage) => void;
+};
+
+export const HowToPlay = ({ onClose, onOpenAbout }: HowToPlayProps) => (
   <Sheet title="How to play" onClose={onClose}>
     <div className="flex flex-col gap-3 text-[0.95rem] leading-relaxed">
       <p>
@@ -36,6 +42,7 @@ export const HowToPlay = ({ onClose }: { onClose: () => void }) => (
         On a computer you can also play with your keyboard: A S D F G H J K L ;
         for the white keys, W E T Y U O P for the black keys.
       </p>
+      <AboutLinks onOpen={onOpenAbout} />
     </div>
   </Sheet>
 );

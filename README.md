@@ -84,6 +84,15 @@ Keydle keeps only what the game needs, linked to your Reddit user ID and kept se
 
 Usernames are looked up from Reddit for leaderboards (cached for a day). When Reddit no longer knows an account, all of its data is deleted.
 
+## Help and policies
+
+Something wrong? Tap **?** in the game, then **Report a problem**, or message the moderators of r/keydle_dev.
+
+- [Privacy policy](https://github.com/SevereAneurysm/keydle/blob/main/PRIVACY.md)
+- [Terms](https://github.com/SevereAneurysm/keydle/blob/main/TERMS.md)
+
+Both are also in the game under **?**, with the licences of the libraries and fonts it uses.
+
 ## Development
 
 Built with Devvit Web (React, Tailwind, Hono, Redis) and Tone.js.
